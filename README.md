@@ -8,7 +8,7 @@ O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120
 
 | Serviço | Função |
 | --- | --- |
-| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.21.3. Recebe RTMP na porta 1935 e gera LL-HLS. |
+| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.21.4. Recebe RTMP na porta 1935 e gera LL-HLS. |
 | `spartan-live-site` | Login, proxy do HLS e a página. Escuta 8097 no host e 8080 no container. |
 | `publisher` | Programa Windows. O arquivo único é `SpartanLive.exe`. |
 
