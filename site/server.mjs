@@ -379,14 +379,14 @@ const STATIC = {
   "/pause.png": { file: "pause.png", type: "image/png", cache: "no-cache" },
   ...Object.fromEntries(
     Array.from({ length: 12 }, (_, idx) => [
-      `/gifs/sad-${idx + 1}.gif`,
-      { file: `gifs/sad-${idx + 1}.gif`, type: "image/gif", cache: "public, max-age=3600" },
+      `/gifs/sad-${idx + 1}.webp`,
+      { file: `gifs/sad-${idx + 1}.webp`, type: "image/webp", cache: "public, max-age=3600" },
     ])
   ),
   ...Object.fromEntries(
     Array.from({ length: 12 }, (_, idx) => [
-      `/gifs/happy-${idx + 1}.gif`,
-      { file: `gifs/happy-${idx + 1}.gif`, type: "image/gif", cache: "public, max-age=3600" },
+      `/gifs/happy-${idx + 1}.webp`,
+      { file: `gifs/happy-${idx + 1}.webp`, type: "image/webp", cache: "public, max-age=3600" },
     ])
   ),
   "/hls.min.js": { file: "hls.min.js", type: "text/javascript; charset=utf-8", cache: "public, max-age=86400" },
@@ -1297,6 +1297,29 @@ async function handleMtxAuth(req, res, url) {
   sendJson(res, 200, { ok: true, user: action === "publish" ? normalizeUserName(user) : user });
 }
 
+// Liveness usado pelo healthcheck do docker-compose: o código de status é do
+// site. "motor" é só informativo, com cache curto porque /health é público.
+let motorHealthAt = 0;
+let motorHealthOk = false;
+
+async function motorIsUp() {
+  if (Date.now() - motorHealthAt < 3000) return motorHealthOk;
+  let ok = false;
+  try {
+    const response = await fetch(`${MTX_API_URL}/v3/paths/list?itemsPerPage=1`, {
+      headers: { authorization: mtxAuthorization() },
+      signal: AbortSignal.timeout(1500),
+    });
+    ok = response.ok;
+    try { await response.body?.cancel(); } catch { /* corpo descartado */ }
+  } catch {
+    ok = false;
+  }
+  motorHealthAt = Date.now();
+  motorHealthOk = ok;
+  return ok;
+}
+
 async function handle(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = requestPath(url.pathname);
@@ -1306,7 +1329,7 @@ async function handle(req, res) {
   }
 
   if (req.method === "GET" && pathname === "/health") {
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true, motor: await motorIsUp() });
     return;
   }
 

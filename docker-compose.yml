@@ -9,6 +9,12 @@ services:
       - "1935:1935"
     volumes:
       - ./motor/mediamtx.yml:/mediamtx.yml:ro
+    # O MediaMTX aceita qualquer parâmetro do mediamtx.yml por variável
+    # MTX_<PARAMETRO>. Como authHTTPAddress fica vazio no arquivo, o endereço
+    # (com o segredo) vem daqui, do .env. É a única variável que este
+    # container recebe: o restante do .env é do site.
+    environment:
+      - "MTX_AUTHHTTPADDRESS=http://spartan-live-site:8080/api/mtx-auth?secret=${MTX_AUTH_SECRET:?defina MTX_AUTH_SECRET no .env}"
     logging:
       driver: json-file
       options:
@@ -29,6 +35,13 @@ services:
     volumes:
       - spartan-viewer:/app/data
       - ./download:/app/download:ro
+    # Busybox wget no Alpine: basta o 200 de /health, que não depende do motor.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options:

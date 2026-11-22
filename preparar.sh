@@ -18,8 +18,8 @@ if [ -f .env ] && [ -f motor/mediamtx.yml ]; then
     echo
     echo "Este .env é de antes das contas por pessoa. Para cada um publicar com a própria conta:"
     echo "  1. acrescente MTX_AUTH_SECRET=\$(openssl rand -hex 32) no .env"
-    echo "  2. em motor/mediamtx.yml, use authMethod: http e authHTTPAddress com esse segredo"
-    echo "     (motor/mediamtx.yml.example mostra o bloco pronto)"
+    echo "  2. em motor/mediamtx.yml, use authMethod: http e deixe authHTTPAddress vazio"
+    echo "     (o docker-compose.yml manda o endereço com o segredo do .env)"
     echo "  3. ./subir.sh"
     echo "Sem esse segredo o motor não autoriza ninguém a publicar."
   fi
@@ -40,9 +40,7 @@ PORT=8080
 # Endereço público do site, só para o ./admin-reset.sh montar a mensagem pronta:
 # SITE_URL=https://spartanlive.exemplo.com
 EOF
-  sed \
-    -e "s/TROQUE_SEGREDO_MOTOR/${mtx_auth}/" \
-    motor/mediamtx.yml.example > motor/mediamtx.yml
+  cp motor/mediamtx.yml.example motor/mediamtx.yml
   echo "Criei .env e motor/mediamtx.yml"
   echo "Admin da página: ${viewer_user}"
   echo "A senha inicial dele é sorteada na primeira subida do site e aparece uma vez:"

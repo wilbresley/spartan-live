@@ -10,3 +10,5 @@ publisher/*.spec
 site/node_modules/
 site/data/
 download/
+.vscode/
+NOTAS-futuro.md

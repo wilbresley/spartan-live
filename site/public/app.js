@@ -22,7 +22,7 @@ import {
   HEADER_COMPACT_PX,
   headerShouldCompact,
   pickNextGif,
-  gifLoopMs,
+  webpLoopMs,
   gifCarouselWaitMs,
   pairStacks,
   pointerHasHover,
@@ -442,7 +442,7 @@ async function gifDuration(src) {
   try {
     const response = await fetch(src, { credentials: "same-origin" });
     if (!response.ok) throw new Error("gif");
-    const duration = gifLoopMs(new Uint8Array(await response.arrayBuffer()));
+    const duration = webpLoopMs(new Uint8Array(await response.arrayBuffer()));
     const loop = duration > 0 ? duration : 1000;
     gifDurationCache.set(src, loop);
     return loop;
@@ -1544,10 +1544,13 @@ function attachStream(video, name, feeder) {
   if (window.Hls && Hls.isSupported()) {
     const hls = new Hls({
       lowLatencyMode: true,
-      backBufferLength: 120,
+      // 30 s de rolagem para trás: 120 deixava cerca de 2 min de vídeo na memória.
+      backBufferLength: 30,
       liveDurationInfinity: true,
-      maxLiveSyncPlaybackRate: 1,
+      // 1,05 encosta na borda aos poucos; com 1 o atraso nunca caía.
+      maxLiveSyncPlaybackRate: 1.05,
       maxAudioFramesDrift: 10,
+      // A distância da borda vem do PART-HOLD-BACK do manifesto, não de liveSyncDurationCount.
     });
     hls.loadSource(source);
     hls.attachMedia(video);

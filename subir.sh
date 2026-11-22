@@ -7,6 +7,12 @@ if [ ! -f .env ] || [ ! -f motor/mediamtx.yml ]; then
   exit 1
 fi
 
+if ! grep -q '^MTX_AUTH_SECRET=' .env; then
+  echo "Falta a linha MTX_AUTH_SECRET no .env (o motor/mediamtx.yml não carrega mais o segredo)."
+  echo "Rode ./preparar.sh para ver o que fazer, ou acrescente: MTX_AUTH_SECRET=\$(openssl rand -hex 32)"
+  exit 1
+fi
+
 docker compose up -d --build
 echo
 docker compose ps

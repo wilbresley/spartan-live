@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import {
@@ -22,7 +23,7 @@ import {
   headerShouldCompact,
   listRoster,
   pickNextGif,
-  gifLoopMs,
+  webpLoopMs,
   gifCarouselWaitMs,
   pairStacks,
   pointerHasHover,
@@ -185,8 +186,8 @@ test("lista nomeada de espectadores ordena pelo apelido e expira no mesmo prazo 
 test("roleta de gifs de triste e feliz percorre todos os itens sem repetir até fechar o ciclo", () => {
   assert.equal(SAD_GIFS.length, 12);
   assert.equal(HAPPY_GIFS.length, 12);
-  assert.ok(SAD_GIFS.every((src) => /^\/gifs\/sad-\d+\.gif\?v7$/.test(src)));
-  assert.ok(HAPPY_GIFS.every((src) => /^\/gifs\/happy-\d+\.gif\?v7$/.test(src)));
+  assert.ok(SAD_GIFS.every((src) => /^\/gifs\/sad-\d+\.webp\?v8$/.test(src)));
+  assert.ok(HAPPY_GIFS.every((src) => /^\/gifs\/happy-\d+\.webp\?v8$/.test(src)));
   assert.ok(!SAD_GIFS.some((src) => src.includes("empty-sad")));
 
   let idx = -1;
@@ -199,14 +200,20 @@ test("roleta de gifs de triste e feliz percorre todos os itens sem repetir até 
   assert.equal(new Set(seenSad).size, SAD_GIFS.length);
   assert.equal(pickNextGif(SAD_GIFS, idx).src, SAD_GIFS[0]);
 
-  const oneLoop = Uint8Array.from([
-    0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
-    0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
-    0x21, 0xf9, 0x04, 0x00, 0x32, 0x00, 0x00, 0x00,
-    0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x00,
-    0x3b,
+  const ascii = (text) => [...text].map((ch) => ch.charCodeAt(0));
+  const le32 = (value) => [value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >>> 24) & 0xff];
+  const chunk = (id, payload) => ascii(id).concat(le32(payload.length), payload, payload.length % 2 ? [0] : []);
+  const anmf = (ms) => chunk("ANMF", [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ms & 0xff, (ms >> 8) & 0xff, (ms >> 16) & 0xff,
+    0, 7, 8, 9, 10,
   ]);
-  assert.equal(gifLoopMs(oneLoop), 500);
+  const body = chunk("VP8X", [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    .concat(chunk("ANIM", [0, 0, 0, 0, 0, 0]), anmf(250), anmf(250));
+  const animWebp = Uint8Array.from(ascii("RIFF").concat(le32(4 + body.length), ascii("WEBP"), body));
+  assert.equal(webpLoopMs(animWebp), 500);
+  assert.equal(webpLoopMs(Uint8Array.from(ascii("RIFF").concat(le32(4), ascii("WEBP")))), 0);
+  assert.equal(webpLoopMs(Uint8Array.from([])), 0);
   assert.equal(gifCarouselWaitMs(500), 2500);
   assert.equal(gifCarouselWaitMs(0), 5000);
 
@@ -277,3 +284,15 @@ test("duas lives ficam uma sobre a outra só abaixo da metade do monitor", () =>
   assert.equal(pairStacks(3, 400, 1920), false);
   assert.equal(pairStacks(2, 400, 0), false);
 });
+test("as 24 figurinhas da tela vazia são WebP animado com duração legível", () => {
+  const dir = new URL("./public/gifs/", import.meta.url);
+  for (const kind of ["sad", "happy"]) {
+    for (let i = 1; i <= 12; i += 1) {
+      const bytes = new Uint8Array(fs.readFileSync(new URL(`${kind}-${i}.webp`, dir)));
+      const ms = webpLoopMs(bytes);
+      assert.ok(ms > 0 && ms < 60000, `${kind}-${i}.webp: ${ms} ms`);
+      assert.equal(fs.existsSync(new URL(`${kind}-${i}.gif`, dir)), false, `${kind}-${i}.gif ainda existe`);
+    }
+  }
+});
+

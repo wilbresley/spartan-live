@@ -279,9 +279,11 @@ export function listRoster(book, name, now = Date.now(), ttlMs = VIEWER_TTL_MS) 
   return people;
 }
 
-export const GIF_CACHE = "v7";
-export const SAD_GIFS = Array.from({ length: 12 }, (_, idx) => `/gifs/sad-${idx + 1}.gif?${GIF_CACHE}`);
-export const HAPPY_GIFS = Array.from({ length: 12 }, (_, idx) => `/gifs/happy-${idx + 1}.gif?${GIF_CACHE}`);
+// As figurinhas da tela vazia são WebP animado (image/webp). O número na query
+// troca o cache do navegador quando os arquivos mudam.
+export const GIF_CACHE = "v8";
+export const SAD_GIFS = Array.from({ length: 12 }, (_, idx) => `/gifs/sad-${idx + 1}.webp?${GIF_CACHE}`);
+export const HAPPY_GIFS = Array.from({ length: 12 }, (_, idx) => `/gifs/happy-${idx + 1}.webp?${GIF_CACHE}`);
 
 export function nextCycleIndex(current, total) {
   const size = Math.max(1, Number(total) || 1);
@@ -297,52 +299,27 @@ export function pickNextGif(list, currentIndex) {
 
 export const GIF_LOOPS = 5;
 
-export function gifLoopMs(bytes) {
-  if (!bytes || bytes.length < 13) return 0;
-  const sig = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
-  if (sig !== "GIF87a" && sig !== "GIF89a") return 0;
-  const screenPacked = bytes[10];
-  let offset = 13 + ((screenPacked & 0x80) ? 3 * (1 << ((screenPacked & 7) + 1)) : 0);
-  let totalCs = 0;
+// WebP animado: cada quadro ANMF traz a duração em milissegundos em 3 bytes.
+// O tamanho do chunk pode ser ímpar; aí entra 1 byte de enchimento.
+export function webpLoopMs(bytes) {
+  if (!bytes || bytes.length < 16) return 0;
+  if (String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "RIFF") return 0;
+  if (String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) !== "WEBP") return 0;
+  let offset = 12;
+  let total = 0;
   let frames = 0;
-  while (offset < bytes.length) {
-    const marker = bytes[offset];
-    if (marker === 0x3b) break;
-    if (marker === 0x21) {
-      const label = bytes[offset + 1];
-      offset += 2;
-      if (label === 0xf9 && offset < bytes.length && bytes[offset] === 4) {
-        let delay = bytes[offset + 2] | (bytes[offset + 3] << 8);
-        if (delay < 2) delay = 10;
-        totalCs += delay;
-        frames += 1;
-      }
-      while (offset < bytes.length) {
-        const size = bytes[offset];
-        offset += 1;
-        if (size === 0) break;
-        offset += size;
-      }
-      continue;
+  while (offset + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+    const size = (bytes[offset + 4] | (bytes[offset + 5] << 8) | (bytes[offset + 6] << 16) | (bytes[offset + 7] << 24)) >>> 0;
+    const data = offset + 8;
+    if (id === "ANMF") {
+      if (data + 15 > bytes.length) break;
+      total += bytes[data + 12] | (bytes[data + 13] << 8) | (bytes[data + 14] << 16);
+      frames += 1;
     }
-    if (marker === 0x2c) {
-      if (offset + 10 > bytes.length) break;
-      const imagePacked = bytes[offset + 9];
-      offset += 10 + ((imagePacked & 0x80) ? 3 * (1 << ((imagePacked & 7) + 1)) : 0);
-      if (offset >= bytes.length) break;
-      offset += 1;
-      while (offset < bytes.length) {
-        const size = bytes[offset];
-        offset += 1;
-        if (size === 0) break;
-        offset += size;
-      }
-      continue;
-    }
-    break;
+    offset = data + size + (size % 2);
   }
-  if (!frames) return 0;
-  return totalCs * 10;
+  return frames > 0 ? total : 0;
 }
 
 export function gifCarouselWaitMs(loopMs, loops = GIF_LOOPS) {

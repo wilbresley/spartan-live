@@ -76,7 +76,7 @@ test("um convite por vez, o convidado assiste e o link morto fica cinza", async 
     const dead = await ask(server, { path: "/v/nao-existe-aqui" });
     assert.equal(dead.status, 200);
     assert.match(dead.raw, /Esse link não existe mais/);
-    assert.match(dead.raw, /sad-1\.gif/);
+    assert.match(dead.raw, /sad-1\.webp/);
 
     const blocked = await ask(server, { method: "POST", path: "/api/guest", body: JSON.stringify({ hours: 12 }) });
     assert.equal(blocked.status, 401);

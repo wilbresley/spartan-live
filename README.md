@@ -2,7 +2,7 @@
 
 Transmissão de tela no próprio servidor. Um programa Windows publica o monitor por RTMP. O site autentica quem assiste e entrega HLS de baixa latência. O servidor não recodifica e não grava. No PC, a caixa Guardar 10 min pode manter só o rolo recente.
 
-O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120 segmentos de 1 segundo.
+O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120 segmentos de 1 segundo, montados com partes de 100 ms.
 
 ## Componentes
 
@@ -38,7 +38,7 @@ chmod +x *.sh
 ./instalar.sh
 ```
 
-`instalar.sh` confere o Docker, executa `preparar.sh` e sobe os containers. `preparar.sh` cria, se ainda não existirem, `.env`, `motor/mediamtx.yml` e `publisher/publish.json`, com senhas novas: a do motor, a de leitura do site e o segredo que o motor manda para o site (`authMethod: http`). Esses três arquivos ficam fora do git.
+`instalar.sh` confere o Docker, executa `preparar.sh` e sobe os containers. `preparar.sh` cria, se ainda não existirem, `.env`, `motor/mediamtx.yml` e `publisher/publish.json`, com senhas novas: a do motor, a de leitura do site e o segredo que o motor manda para o site (`authMethod: http`). O segredo fica só no `.env`: o `docker-compose.yml` o repassa ao motor como `MTX_AUTHHTTPADDRESS`, e o `motor/mediamtx.yml` guarda apenas `authHTTPAddress` vazio. Esses três arquivos ficam fora do git.
 
 Na instalação nova o admin da página é `spartan`, com senha sorteada na primeira subida e mostrada uma vez (`docker compose logs spartan-live-site | grep 'Senha inicial'`). O site exige a troca antes de assistir. As contas ficam em `users.json`, no volume `spartan-viewer`.
 
@@ -47,6 +47,8 @@ Na instalação nova o admin da página é `spartan`, com senha sorteada na prim
 ```
 
 O endereço local sai no final: `http://IP-DESTA-MAQUINA:8097`.
+
+O container do site tem `healthcheck` no `docker-compose.yml`: `docker compose ps` mostra `healthy` enquanto o `GET /health` responder 200. O corpo é `{"ok":true,"motor":true|false}` — o código de status é do site (a página continua servindo com o motor fora do ar de propósito), e `motor` conta se a API do MediaMTX respondeu, com cache de 3 segundos.
 
 Atualizar a página sem apagar o login (a pasta precisa ter sido clonada, com `.git`):
 
@@ -67,6 +69,21 @@ git branch --set-upstream-to=origin/main main
 ```
 
 `git reset --hard` reescreve só os arquivos do repositório. O `.env`, o `motor/mediamtx.yml`, o `publisher/publish.json`, o `download/` e o volume `spartan-viewer` estão no `.gitignore` e ficam como estão — o login e as contas não se perdem. Depois disso, `git pull` funciona normalmente.
+
+Mudança de onde fica o segredo do motor: o `motor/mediamtx.yml` não guarda mais o `MTX_AUTH_SECRET`. O `docker-compose.yml` o repassa ao motor como `MTX_AUTHHTTPADDRESS`, e essa variável vence o que estiver no arquivo. Numa instalação que já existia, o `git pull` sozinho não muda nada. Para o segredo ficar só no `.env`, apague o que vem depois de `authHTTPAddress:` (a linha fica `authHTTPAddress:`), confira se o `.env` tem `MTX_AUTH_SECRET=` e recrie o motor com `docker compose up -d --force-recreate spartan-live-motor`. O `./subir.sh` agora para com uma mensagem clara se o `.env` não tiver esse segredo.
+
+Partes do HLS em 100 ms: o `motor/mediamtx.yml` também não vem do git, então o `git pull` não troca `hlsPartDuration: 200ms` por `hlsPartDuration: 100ms`. Numa instalação que já existia, edite essa linha (ou copie de novo o `motor/mediamtx.yml.example` por cima) e recrie o motor com `docker compose up -d --force-recreate spartan-live-motor`. Para conferir o que o motor está usando de verdade:
+
+```sh
+docker compose exec -T spartan-live-site node -e '
+const u = process.env.MTX_API_URL;
+const a = Buffer.from(process.env.MTX_USER + ":" + process.env.MTX_PASSWORD).toString("base64");
+fetch(u + "/v3/config/global/get", { headers: { authorization: "Basic " + a } })
+  .then((r) => r.json())
+  .then((j) => console.log(j.hlsPartDuration, j.hlsSegmentDuration, j.hlsSegmentCount));'
+```
+
+O esperado é `100ms 1s 120`. O `.example` já vem assim; quem instala do zero não precisa mexer.
 
 Trocou arquivos por `scp` (sem git)? Para não misturar os dois jeitos, faça `git fetch origin && git reset --hard origin/main` antes do rebuild, e o próximo deploy volta a ser `git pull`.
 
@@ -142,9 +159,9 @@ O encoder usado é o primeiro que responder, nesta ordem: `h264_nvenc`, `h264_am
 | 720p 30 | 5 Mbps | 4 Mbps |
 | 480p 30 | 1,5 Mbps | 1,5 Mbps |
 
-A tela entra pelo filtro `ddagrab`, o monitor inteiro, com o ponteiro real. Se o monitor for maior que a qualidade escolhida e couber em 4K (3840×2160), a placa reduz o quadro para 1080p ou 720p antes de copiá-lo. Monitor acima de 4K continua sendo reduzido na memória. Se o `ddagrab` não abrir, usa `gdigrab`. A janela entra encaixada nesse quadro. Quando o tamanho dela muda, inclusive ao ir para tela cheia, a live espera 3 segundos com a medida parada e encaixa a janela inteira de novo, sem trocar a resolução da transmissão. Em modo janela/jogo, os quadros BGRA entram por um *named pipe* (`\\.\pipe\spartan-vid-...`) com `-use_wallclock_as_timestamps 1` para o mesmo processo isolado de vídeo. O vídeo segue sozinho em MPEG-TS. O som do PC (ou o som isolado do processo da janela/jogo) e o microfone são lidos no Windows, reamostrados com soxr para 48 kHz estéreo, somados em ponto flutuante e entregues em blocos de 20 ms. O segundo processo copia o vídeo e grava AAC a 256 kbps. O deslocamento na junção é zero.
+A tela entra pelo filtro `ddagrab`, o monitor inteiro, com o ponteiro real. Se o monitor for maior que a qualidade escolhida e couber em 4K (3840×2160), a placa reduz o quadro para 1080p ou 720p antes de copiá-lo. Monitor acima de 4K continua sendo reduzido na memória. Se o `ddagrab` não abrir, usa `gdigrab`. A janela entra encaixada nesse quadro. Quando o tamanho dela muda, inclusive ao ir para tela cheia, a live espera 3 segundos com a medida parada e encaixa a janela inteira de novo, sem trocar a resolução da transmissão. Em modo janela/jogo, os quadros BGRA entram por um *named pipe* (`\\.\pipe\spartan-vid-...`) com `-use_wallclock_as_timestamps 1` para o mesmo processo isolado de vídeo. O vídeo segue sozinho em MPEG-TS. O som do PC (ou o som isolado do processo da janela/jogo) e o microfone são lidos no Windows, reamostrados com soxr para 48 kHz estéreo, somados em ponto flutuante e entregues em blocos de 20 ms. O segundo processo copia o vídeo e grava AAC a 160 kbps. O deslocamento na junção é zero.
 
-O player abre em `lowLatencyMode` e deixa a distância da borda ao próprio manifesto (`PART-HOLD-BACK`): com `liveSyncDuration` fixo em 1,5 s, um quadro atrasado já jogava o vídeo para o modo de recuperação e o som pipocava. Ficam `maxLiveSyncPlaybackRate` 1 (não acelera o som para alcançar a borda) e `maxAudioFramesDrift` 10.
+O player abre em `lowLatencyMode` e deixa a distância da borda ao próprio manifesto (`PART-HOLD-BACK`): com `liveSyncDuration` fixo em 1,5 s, um quadro atrasado já jogava o vídeo para o modo de recuperação e o som pipocava. Ficam `maxLiveSyncPlaybackRate` 1,05 (encosta na borda aos poucos, sem cortar o som), `backBufferLength` 30 segundos de rolagem para trás e `maxAudioFramesDrift` 10.
 
 ## Rede
 
@@ -185,7 +202,7 @@ No celular a tela é outra: vídeo na área, ☰ abre a lista pela esquerda e a 
 
 Em cada nome da lista, o apelido fica no centro. A linha do olho, da ampulheta e do infinito já ocupa o lugar dela o tempo todo, para o botão não mudar de tamanho. Sem ninguém assistindo, o nome fica no centro da caixa. Com alguém, o nome sobe para a linha dele e os ícones ficam na de baixo. Cada marca só aparece se o número for maior que zero.
 
-Sem ninguém ao vivo, a área mostra um GIF triste, entre os 12 de `site/public/gifs/sad-1.gif` a `sad-12.gif`. Com gente ao vivo e a grade vazia, mostra um GIF feliz, entre os 12 de `happy-1.gif` a `happy-12.gif`. Cada GIF toca a animação 5 vezes e, na hora, entra o próximo da mesma lista. No fim, volta ao primeiro. As duas listas não se misturam. O navegador lembra em qual GIF cada lista parou.
+Sem ninguém ao vivo, a área mostra uma figurinha triste, entre as 12 de `site/public/gifs/sad-1.webp` a `sad-12.webp`. Com gente ao vivo e a grade vazia, mostra uma figurinha feliz, entre as 12 de `happy-1.webp` a `happy-12.webp`. São WebP animado, e o site lê a duração de cada quadro dentro do arquivo. Cada figurinha toca a animação 5 vezes e, na hora, entra a próxima da mesma lista. No fim, volta à primeira. As duas listas não se misturam. O navegador lembra em qual figurinha cada lista parou.
 
 O modo teatro, na engrenagem ou na tecla T, esconde o topo na hora. Com uma live tocando e o mouse parado por 30 segundos, o teatro entra sozinho. Com o menu de lives fixado, o automático não entra. A tecla T continua. No teatro manual, encostar no topo mostra a faixa. Esc sai do teatro. Quando entra uma live nova com a lista lateral oculta (modo teatro manual ou automático, tela cheia da grade ou tela cheia de um player), aparece um balão no canto superior esquerdo por 5 segundos, um por vez, sem encavalar. Enquanto ele está na tela, o mouse não abre a faixa de cima e não tira o teatro; as lives continuam. A lista de lives só abre no ☰. O mouse em cima do balão pausa a contagem, e ao sair ela continua de onde parou. Clicar no texto abre a live e dá play. O X fecha só o aviso e a interface volta ao normal. O volume de cada apelido fica no navegador. No quadro e na lista, o olho conta quem entrou com a senha, a ampulheta quem entrou pelo link temporário e o infinito quem entrou pelo link permanente. Em Ajustes dá para ocultar ou ativar os nomes no topo de cada quadro da grade. Picture-in-picture fica no controle do player.
 
@@ -231,7 +248,7 @@ A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de 
 
 O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser o nome dessa conta. A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais: o `.exe` velho não publica. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
 
-Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/` e `download/`.
+Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
 
 ## Testes
 

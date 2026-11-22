@@ -18,13 +18,16 @@ hls: true
 hlsAddress: :8888
 hlsVariant: lowLatency
 hlsSegmentDuration: 1s
-hlsPartDuration: 200ms
+hlsPartDuration: 100ms
 hlsSegmentCount: 120
 
 # Cada pessoa publica com a própria conta do site: o motor pergunta ao site.
-# O secret abaixo é o MTX_AUTH_SECRET do .env, o mesmo que o site confere.
+# authHTTPAddress fica vazio de propósito: o docker-compose.yml manda
+# MTX_AUTHHTTPADDRESS com o MTX_AUTH_SECRET do .env, e o MediaMTX aceita
+# qualquer parâmetro deste arquivo por variável MTX_<PARAMETRO>. O segredo
+# não fica aqui.
 authMethod: http
-authHTTPAddress: http://spartan-live-site:8080/api/mtx-auth?secret=TROQUE_SEGREDO_MOTOR
+authHTTPAddress:
 
 pathDefaults:
   overridePublisher: true
