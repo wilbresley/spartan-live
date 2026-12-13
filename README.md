@@ -108,7 +108,7 @@ cd publisher
 .\build.ps1
 ```
 
-`build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe` e grava o ícone do projeto. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
+`build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive` e repete a cópia; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
 
 `make_icon.py` regrava `assets\Spartan-Live.ico`. O build usa o ícone que já está no repositório.
 
@@ -235,7 +235,9 @@ Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **p
 
 No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/acento) e **Endereço no link** é o final da URL (`spartanlive.bresley.win/rpg`): minúsculas, números, `_` e `-`, 2 a 32 caracteres. O formulário mostra o link final antes de criar.
 
-O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). O botão **↻** ao lado do seletor atualiza a lista sem fechar o programa. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
+O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). O seletor abre a lista **abaixo** do campo, no mesmo padrão de Tela/Som/Qualidade, e o botão **↻** ao lado atualiza a lista sem fechar o programa. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
+
+No menu **Lives** de Ajustes (antes “Imagem”), **Reproduzir todas** abre na grade todas as lives ativas que a pessoa pode ver e dá play em todas; no celular entra no modo grade. Quando alguém **para** a live, o quadro mostra “Live encerrada. Esta janela fecha em 10s.” e conta 10…1, fechando só aquela janela; queda de conexão de verdade continua com “Offline. Aguardando a reconexão.” por 90s.
 
 ## RTMPS (transmitir de fora)
 

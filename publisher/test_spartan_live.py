@@ -1594,6 +1594,15 @@ class PublisherTests(unittest.TestCase):
         finally:
             app.destroy()
 
+    def test_parar_envia_a_sala_no_payload(self):
+        from spartan_live import notify_stopped
+
+        with mock.patch("spartan_live.notify_publisher") as sent:
+            notify_stopped("192.168.100.16", "bresley", "bresley", "senha", "rpg")
+        sent.assert_called_once_with(
+            "192.168.100.16", "bresley", "bresley", "senha", "stop", room="rpg"
+        )
+
     def test_atualizar_salas_repopula_sem_fechar_o_programa(self):
         self._hide_settings()
         app = App()
@@ -1606,7 +1615,7 @@ class PublisherTests(unittest.TestCase):
                 [{"id": "principal", "slug": "", "name": "Sala principal"}],
                 "",
             )
-            self.assertEqual(app.room_combo.count(), 1)
+            self.assertEqual(len(app._rooms), 1)
             app._refresh_rooms_done({
                 "state": "ok",
                 "rtmpsHost": "",
@@ -1617,9 +1626,9 @@ class PublisherTests(unittest.TestCase):
                 ],
             })
             app.update()
-            self.assertEqual(app.room_combo.count(), 2)
-            values = [app.room_combo.itemData(i) for i in range(app.room_combo.count())]
-            self.assertIn("rpg", values)
+            self.assertEqual(len(app._rooms), 2)
+            self.assertIn("rpg", [room.get("id") for room in app._rooms])
+            self.assertEqual(app.room_choice.labels[-1], "RPG · /rpg")
             self.assertEqual(app.room_refresh.text(), "↻")
         finally:
             app.destroy()

@@ -2161,6 +2161,7 @@ function addStream(stream) {
   const offlineNote = document.createElement("div");
   offlineNote.className = "offline-note";
   offlineNote.textContent = "Offline. Aguardando a reconexão.";
+  peer.offlineNote = offlineNote;
   const switchNote = document.createElement("div");
   switchNote.className = "switch-note";
   switchNote.textContent = "Trocando tela!";
@@ -2272,6 +2273,8 @@ function addStream(stream) {
   peer.applyVolume = applyVolume;
   peer.stop = () => {
     window.clearInterval(clock);
+    window.clearInterval(peer.endTimer);
+    peer.endTimer = 0;
     if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
     if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
     if (link) {
@@ -2364,6 +2367,43 @@ function clearOffline(peer) {
   peer.offlineAt = 0;
   peer.moves = 0;
   peer.el.classList.remove("is-offline");
+  peer.ended = false;
+  if (peer.offlineNote) peer.offlineNote.textContent = "Offline. Aguardando a reconexão.";
+}
+
+function markEnded(peer, name) {
+  if (!peer || peer.ended) return;
+  peer.ended = true;
+  peer.offline = true;
+  peer.offlineAt = Date.now();
+  peer.moves = 0;
+  clearSwitch(peer);
+  peer.el.classList.add("is-offline");
+  try { peer.hls?.stopLoad(); } catch { /* já parou */ }
+  try { peer.video?.pause(); } catch { /* já parou */ }
+  const note = peer.offlineNote || peer.el.querySelector(".offline-note");
+  if (!note) {
+    removeStream(name);
+    refreshGrid();
+    return;
+  }
+  let left = 10;
+  const paint = () => {
+    note.textContent = `Live encerrada. Esta janela fecha em ${left}s.`;
+  };
+  paint();
+  window.clearInterval(peer.endTimer);
+  peer.endTimer = window.setInterval(() => {
+    left -= 1;
+    if (left <= 0) {
+      window.clearInterval(peer.endTimer);
+      peer.endTimer = 0;
+      removeStream(name);
+      refreshGrid();
+      return;
+    }
+    paint();
+  }, 1000);
 }
 
 function noteProgress(peer) {
@@ -2415,7 +2455,9 @@ async function refresh() {
     const permanentMap = new Map(data.streams.map((stream) => [stream.name, Number(stream.permanent) || 0]));
     for (const name of stopped) {
       catalog.delete(name);
-      dropWatched(name, now);
+      const endedPeer = peers.get(name);
+      if (endedPeer) markEnded(endedPeer, name);
+      if (returns && typeof returns === "object") delete returns[name];
     }
     const live = new Set(liveNames);
     const seen = new Set([...live, ...switching, ...catalog.keys()]);
@@ -2523,6 +2565,48 @@ async function refresh() {
     }
     count.textContent = error.message || "Não consegui falar com o motor.";
   }
+}
+
+async function playAllLives() {
+  const note = document.querySelector("#m-set-play-note");
+  const say = (text) => {
+    if (!note) return;
+    note.textContent = text || "";
+    note.classList.toggle("hidden", !text);
+  };
+  if (!appView || appView.classList.contains("hidden")) return;
+  say("");
+  try {
+    await refresh();
+  } catch (error) {
+    if (!error.guestEnded) say("Não consegui atualizar as lives.");
+    return;
+  }
+  const names = [...catalog.values()]
+    .filter((entry) => !entry.offline)
+    .map((entry) => entry.name);
+  if (!names.length) {
+    say("Ninguém ao vivo agora.");
+    return;
+  }
+  if (isMobileView()) {
+    mobileGrid = true;
+    manualFocus = null;
+  }
+  for (const name of names) {
+    let peer = peers.get(name);
+    if (!peer) {
+      addStream({ name });
+      peer = peers.get(name);
+    }
+    if (!peer) continue;
+    peer.hidden = false;
+    peer.el.classList.remove("peer-hidden");
+    peer.resume?.();
+  }
+  refreshGrid();
+  mSettings?.classList.add("hidden");
+  mSettings?.classList.remove("is-open");
 }
 
 async function changePassword(form, errorEl) {
@@ -2833,6 +2917,10 @@ document.querySelector("#m-set-chimes")?.addEventListener("click", () => {
 document.querySelector("#m-set-names")?.addEventListener("click", () => {
   gridNamesButton?.click();
   paintMobileSettings();
+});
+
+document.querySelector("#m-set-play-all")?.addEventListener("click", () => {
+  void playAllLives();
 });
 document.querySelector("#m-set-mode")?.addEventListener("click", () => {
   applyViewMode(isMobileView() ? VIEW_PC : VIEW_MOBILE);

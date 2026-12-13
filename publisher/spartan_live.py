@@ -24,7 +24,7 @@ from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics, QPainterP
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QLineEdit, QCheckBox, QScrollArea, QFrame, QMessageBox, QPushButton,
-    QSizePolicy, QDialog, QListWidget, QListWidgetItem, QFileDialog, QComboBox,
+    QSizePolicy, QDialog, QListWidget, QListWidgetItem, QFileDialog,
 )
 
 import numpy as np
@@ -359,7 +359,7 @@ def notify_publisher(host, nick, user, password, action, extra=None, room=""):
 
 
 def notify_stopped(host, nick, user, password, room=""):
-    notify_publisher(host, nick, user, password, "stop", room)
+    notify_publisher(host, nick, user, password, "stop", room=room)
 
 
 def login_account(host, user, password):
@@ -5098,7 +5098,7 @@ class PillButton(QWidget):
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         w = max(40, self.width())
         h = self.height()
-        radius = (h - 2.0) / 2.0
+        radius = 8.0
         path = QPainterPath()
         path.addRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), radius, radius)
         painter.fillPath(path, QColor(self.fill))
@@ -6356,28 +6356,20 @@ class App(QWidget):
         room_lbl.setFont(QFont("Segoe UI", 10))
         room_lbl.setStyleSheet(f"color: {self.muted};")
         room_bar.addWidget(room_lbl)
-        self.room_combo = QComboBox(room_row)
-        self.room_combo.setFont(QFont("Segoe UI", 10))
-        self.room_combo.setFixedHeight(34)
-        self.room_combo.setStyleSheet(
-            f"""
-            QComboBox {{
-                background-color: {self.field}; color: {self.fg};
-                border: 1px solid #343434; border-radius: 8px; padding: 0 10px;
-            }}
-            QComboBox:focus, QComboBox:on {{
-                border: 1px solid {self.accent}; border-radius: 8px;
-                outline: none;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {self.field}; color: {self.fg};
-                selection-background-color: {self.accent};
-                border: 1px solid #343434; border-radius: 8px;
-            }}
-            """
+        self._room_label = _QtVar("")
+        self.room_choice = Choice(
+            room_row,
+            self._room_label,
+            [],
+            self.bg,
+            self.field,
+            self.fg,
+            self.accent,
         )
-        self.room_combo.currentIndexChanged.connect(self._room_changed)
-        room_bar.addWidget(self.room_combo, 1)
+        self.room_choice.setFixedHeight(34)
+        self.room_choice.setMinimumWidth(120)
+        self._room_label.trace_add("write", lambda *_args: self._room_label_changed())
+        room_bar.addWidget(self.room_choice, 1)
         self.room_refresh = QPushButton("↻", room_row)
         self.room_refresh.setFixedSize(34, 34)
         self.room_refresh.setToolTip("Atualizar lista de salas")
@@ -6707,7 +6699,7 @@ class App(QWidget):
         self.replay_save.setFixedHeight(40)
         self.replay_save.setStyleSheet(
             f"QPushButton {{ color: {self.fg}; background: {self.field}; border: 1px solid #484848; "
-            "border-radius: 20px; padding: 0 12px; }"
+            "border-radius: 8px; padding: 0 12px; }"
         )
         self.replay_save.clicked.connect(self._save_replay_clip)
         self.audience_button = PillButton(
@@ -7277,8 +7269,8 @@ class App(QWidget):
             self.restream_entry.setEnabled(on)
         if hasattr(self, "replay_check"):
             self.replay_check.setEnabled(on)
-        if hasattr(self, "room_combo"):
-            self.room_combo.setEnabled(bool(on and getattr(self, "_account_ok", False) and getattr(self, "_rooms", [])))
+        if hasattr(self, "room_choice"):
+            self.room_choice.setEnabled(bool(on and getattr(self, "_account_ok", False) and getattr(self, "_rooms", [])))
         if hasattr(self, "room_refresh"):
             self.room_refresh.setEnabled(bool(on and getattr(self, "_account_ok", False) and not self.running))
 
@@ -7305,13 +7297,24 @@ class App(QWidget):
         secret = self.password.get() if hasattr(self, "password") else ""
         return account_credentials(name, secret)
 
-    def _room_changed(self, *_args):
-        rid = str(self.room_combo.currentData() or "") if hasattr(self, "room_combo") else ""
-        if not rid:
+    def _room_label_for(self, room):
+        label = str(room.get("name") or room.get("id") or "")
+        if room.get("slug"):
+            label = f"{label} · /{room['slug']}"
+        return label
+
+    def _room_label_changed(self, *_args):
+        label = str(self._room_label.get() or "") if hasattr(self, "_room_label") else ""
+        if not label:
             return
-        self._room_id = rid
-        room = next((row for row in getattr(self, "_rooms", []) if row.get("id") == rid), None)
-        self._room_slug = str(room.get("slug") or "") if room else ""
+        room = next(
+            (row for row in getattr(self, "_rooms", []) if self._room_label_for(row) == label),
+            None,
+        )
+        if not room:
+            return
+        self._room_id = str(room.get("id") or "")
+        self._room_slug = str(room.get("slug") or "")
         try:
             self.save_settings()
         except Exception:
@@ -7319,43 +7322,33 @@ class App(QWidget):
 
     def _populate_rooms(self, rooms, explicit=""):
         self._rooms = list(rooms or [])
-        self.room_combo.blockSignals(True)
-        self.room_combo.clear()
-        for room in self._rooms:
-            label = room.get("name") or room.get("id")
-            if room.get("slug"):
-                label = f"{label} · /{room['slug']}"
-            self.room_combo.addItem(label, room.get("id"))
+        labels = [self._room_label_for(room) for room in self._rooms]
+        self.room_choice.set_labels(labels)
         wanted = str(explicit or "").strip().lower()
         saved = str(getattr(self, "_room_id", "") or "").strip().lower()
-        desired = ""
+        desired = None
         if wanted:
             for room in self._rooms:
                 if room.get("id") == wanted or room.get("slug") == wanted:
-                    desired = room.get("id")
+                    desired = room
                     break
         if not desired and saved:
             for room in self._rooms:
                 if room.get("id") == saved:
-                    desired = room.get("id")
+                    desired = room
                     break
         if not desired and self._rooms:
-            desired = self._rooms[0].get("id")
-        index = self.room_combo.findData(desired) if desired else -1
-        if index < 0 and self._rooms:
-            index = 0
-        if index >= 0:
-            self.room_combo.setCurrentIndex(index)
-        self.room_combo.blockSignals(False)
-        if index >= 0:
-            self._room_id = str(self.room_combo.currentData() or "")
-            room = next((row for row in self._rooms if row.get("id") == self._room_id), None)
-            self._room_slug = str(room.get("slug") or "") if room else ""
+            desired = self._rooms[0]
+        if desired is not None:
+            self._room_label.set(self._room_label_for(desired))
+            self._room_id = str(desired.get("id") or "")
+            self._room_slug = str(desired.get("slug") or "")
         else:
+            self._room_label.set("")
             self._room_id = ""
             self._room_slug = ""
         self.room_row.setVisible(bool(self._account_ok and self._rooms))
-        self.room_combo.setEnabled(bool(self._account_ok and self._rooms and not self.running))
+        self.room_choice.setEnabled(bool(self._account_ok and self._rooms and not self.running))
         if hasattr(self, "room_refresh"):
             self.room_refresh.setEnabled(bool(self._account_ok and not self.running))
 
@@ -7404,8 +7397,8 @@ class App(QWidget):
             self.account_row.setVisible(not self._account_ok)
         if hasattr(self, "room_row"):
             self.room_row.setVisible(bool(self._account_ok and getattr(self, "_rooms", [])))
-        if hasattr(self, "room_combo"):
-            self.room_combo.setEnabled(bool(self._account_ok and getattr(self, "_rooms", []) and not self.running))
+        if hasattr(self, "room_choice"):
+            self.room_choice.setEnabled(bool(self._account_ok and getattr(self, "_rooms", []) and not self.running))
         if hasattr(self, "room_refresh"):
             self.room_refresh.setEnabled(bool(self._account_ok and not self.running))
         self._paint_dest_edit()
@@ -7687,8 +7680,9 @@ class App(QWidget):
                         "Sua conta não tem acesso à sala desse link. Escolha uma das suas salas.",
                     )
                     return
-                self.room_combo.setCurrentIndex(index)
-                self._room_changed()
+                room = self._rooms[index]
+                self._room_label.set(self._room_label_for(room))
+                self._room_label_changed()
             if not getattr(self, "_rooms", []) or not self._room_id:
                 QMessageBox.critical(
                     self,

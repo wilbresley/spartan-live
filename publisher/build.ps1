@@ -27,3 +27,21 @@ python -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon
 python stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
 
 Write-Host "Pronto: dist\SpartanLive.exe"
+
+# Atualiza o executável usado no PC. Se ele estiver aberto, o Windows trava o
+# arquivo; nesse caso encerra SOMENTE o processo SpartanLive e tenta de novo.
+$target = "C:\POGRAMAS\SpartanLive.exe"
+if (Test-Path (Split-Path $target)) {
+  try {
+    Copy-Item "dist\SpartanLive.exe" $target -Force
+    Write-Host "Atualizado $target"
+  } catch {
+    $proc = Get-Process SpartanLive -ErrorAction SilentlyContinue
+    if (-not $proc) { throw }
+    Write-Host "SpartanLive esta em uso; encerrando o processo e repetindo a copia..."
+    Stop-Process -Name SpartanLive -Force
+    Start-Sleep -Milliseconds 800
+    Copy-Item "dist\SpartanLive.exe" $target -Force
+    Write-Host "Atualizado $target"
+  }
+}
