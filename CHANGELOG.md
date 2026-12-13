@@ -1,0 +1,97 @@
+# Changelog
+
+## 13/12/2026 — Salas por URL, RTMPS e ajustes de experiência
+
+### Salas e permissões
+
+- Nova sala principal fixa em `/`, sem slug. As demais usam `/<slug>` e são
+  criadas apenas pelo admin; nada é criado de fábrica.
+- `rooms.json` novo, memberships em `users.json`, `guest.json` v2 por sala e
+  rotas `/api/...` e `/hls/...` escopadas por sala.
+- Admin em **Ajustes → Pessoas → Salas**: criar, renomear, abrir, copiar link,
+  gerenciar membros, arquivar e restaurar. A principal fica no topo, não pode
+  ser arquivada e mostra o botão Arquivar desativado para manter o padrão.
+- Usuário com 0 salas cai em “sem acesso”; 1 entra direto; 2+ escolhe. A linha
+  **Salas** em Ajustes troca de sala e desativa a atual.
+- Painel de membros padronizado em duas colunas: **Conta/Acesso**, nome e papel
+  à esquerda e checkbox na coluna fixa à direita.
+- Lista de salas do admin alinhada em grade (Sala/Ações), botões com a mesma
+  altura; o slug não é repetido na linha (fica no Copiar link).
+- Lista de salas do programa mostra só o nome; o `/slug` aparece apenas quando
+  duas salas têm exatamente o mesmo nome.
+
+### Convites
+
+- Convite temporário (24h padrão; 3/6/12/24h) e permanente por sala.
+- O temporário é **100% manual**: só nasce em **Gerar link**; abrir Ajustes,
+  recarregar ou esperar o polling não cria nada. Revogar também não recria.
+- Link `/v/<código>` cai na sala dona. Convidado vê só as lives com o opt-in
+  correspondente do transmissor.
+- Tela cinza para convite vencido/revogado; o temporário e o permanente são
+  independentes.
+
+### Programa Windows
+
+- Campo **Servidor ou link da sala**: aceita domínio, IP, porta ou
+  `https://domínio/sala`.
+- Lista de salas após o login com seletor abaixo do campo, só com o nome e
+  botão **↻** para atualizar sem fechar o programa.
+- Aviso claro quando a conta tenta transmitir numa sala sem acesso; o
+  `ffmpeg` não abre.
+- Autologin quando usuário/senha estão salvos, sem popup em falha e sem iniciar
+  a live sozinho.
+- Roda do mouse corrigida nos menus de tela/som/microfone/qualidade.
+- Botão **Conta** com destaque visual; botões de qualidade, Espectadores,
+  Salvar clipe e Transmitir/Parar menos arredondados.
+- **Parar** envia a sala correta no sinal de encerramento. Na página, a live
+  encerrada mostra “Live encerrada. Esta janela fecha em 10s.” e conta 10…1,
+  fechando só aquela janela; queda real continua com 90s de reconexão.
+- Token curto de publicação no RTMP; a senha não entra no comando do `ffmpeg`.
+  O `.exe` novo usa RTMPS para quem vem de fora e RTMP local com token na LAN.
+- Build: `build.ps1` tenta atualizar `C:\POGRAMAS\SpartanLive.exe`; se o
+  programa estiver aberto, encerra **somente** `SpartanLive`, espera o processo
+  sair e repete a cópia por alguns segundos. Se não conseguir, para com erro.
+
+### Site e player
+
+- Menu **Lives** (antes “Imagem”) com **Reproduzir todas**: abre todas as lives
+  visíveis na grade e dá play; no celular entra no modo grade.
+- “Reproduzir todas” fecha o painel de Ajustes e a camada esmaecida.
+- Formulário de criar sala com **Nome da sala** e **Endereço no link**
+  (slug) explicado, prefixo visível e preview do link; campo corrigido para
+  nomes/endereços longos.
+- Correção do clique nas lives (TDZ de `peer.offlineNote`).
+- Player, grid, teatro, volume, espectadores e convites mantidos.
+
+### Segurança e infraestrutura
+
+- RTMPS na porta **1936** com certificado Let's Encrypt do NPM; RTMP 1935 fica
+  para a transição do `.exe` antigo.
+- Volume de certificados do NPM montado no motor; renovação exige reiniciar o
+  motor para ler a chave nova.
+- `/api/mtx-auth` bloqueado no NPM público; motor continua chamando o site por
+  dentro do Docker.
+- `.env` com `RTMPS_HOST`/`RTMPS_PORT`; porta 1936 liberada no firewall NixOS;
+  port-forward do roteador ainda precisa ser confirmado para quem transmite de
+  fora.
+- Token de sessão/publicação assinado; senha só no login HTTPS; avisos usam a
+  sessão da conta e a sala; logs não guardam senha nem token.
+- HTTPS/RTMPS: público usa HTTPS; IP privado/LAN usa HTTP local controlado.
+
+### Testes e entrega
+
+- Site: **111 testes** passando.
+- Programa: **65 testes** passando.
+- `.exe` novo publicado em `C:\POGRAMAS\SpartanLive.exe` e em
+  `download/SpartanLive.exe` no servidor.
+- Site de produção reconstruído e saudável; motor não foi reiniciado no deploy
+  do site.
+
+### Pendências operacionais
+
+- Liberar/confirmar TCP **1936** no roteador para transmissão RTMPS de fora.
+- Todos os transmissores remotos precisam do `.exe` novo; depois fechar a 1935
+  para a internet e trocar `rtmpEncryption` para `strict`.
+- Apagar a conta temporária do NPM e, se necessário, girar o certificado
+  Cloudflare `npm-1`.
+- Reiniciar o motor depois da renovação do certificado `npm-3`.
