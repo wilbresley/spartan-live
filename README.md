@@ -108,7 +108,7 @@ cd publisher
 .\build.ps1
 ```
 
-`build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive` e repete a cópia; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
+`build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive`, espera ele sair e tenta a cópia por alguns segundos; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
 
 `make_icon.py` regrava `assets\Spartan-Live.ico`. O build usa o ícone que já está no repositório.
 
@@ -227,7 +227,7 @@ Quem entra por esse endereço assiste a grade, o volume e o teatro, e só vê as
 
 ## Salas por URL
 
-A sala principal é `/`. O admin cria as demais em **Ajustes → Pessoas → Salas**; nada é criado de fábrica (`rpg`, `spartan` etc. só existem se o admin criar). Ali ele marca os membros, edita o nome, arquiva e restaura. A principal não pode ser arquivada.
+A sala principal é `/`. O admin cria as demais em **Ajustes → Pessoas → Salas**; nada é criado de fábrica (`rpg`, `spartan` etc. só existem se o admin criar). Ali ele marca os membros, edita o nome, arquiva e restaura. A principal não pode ser arquivada: na janela ela fica sempre no topo e mostra o botão **Arquivar desativado**, só para manter a coluna de ações igual às outras. A lista usa o cabeçalho **Sala/Ações** e todos os botões têm a mesma altura e alinhamento; o **Copiar link** guarda a URL. A janela de **Membros** segue o mesmo padrão, com as colunas **Conta/Acesso**, nome e papel à esquerda e checkbox à direita.
 
 Ao entrar: **0 salas** mostra “sem acesso”; **1** entra direto; **2+** mostra o seletor. Dentro do app, a linha **Salas** em Ajustes troca de sala; a sala atual fica desativada. A principal, quando escolhida no seletor, usa `/?sala=principal`.
 
@@ -235,7 +235,7 @@ Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **p
 
 No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/acento) e **Endereço no link** é o final da URL (`spartanlive.bresley.win/rpg`): minúsculas, números, `_` e `-`, 2 a 32 caracteres. O formulário mostra o link final antes de criar.
 
-O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). O seletor abre a lista **abaixo** do campo, no mesmo padrão de Tela/Som/Qualidade, e o botão **↻** ao lado atualiza a lista sem fechar o programa. Se a sala escolhida deixou de estar liberada, o Transmitir avisa e não abre o `ffmpeg`; use o ↻ para atualizar. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
+O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). A lista mostra **só o nome** da sala; o slug só aparece se duas salas tiverem exatamente o mesmo nome. O seletor abre a lista **abaixo** do campo, no mesmo padrão de Tela/Som/Qualidade, e o botão **↻** ao lado atualiza a lista sem fechar o programa. Se a sala escolhida deixou de estar liberada, o Transmitir avisa e não abre o `ffmpeg`; use o ↻ para atualizar. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
 
 No menu **Lives** de Ajustes (antes “Imagem”), **Reproduzir todas** abre na grade todas as lives ativas que a pessoa pode ver e dá play em todas; no celular entra no modo grade. Quando alguém **para** a live, o quadro mostra “Live encerrada. Esta janela fecha em 10s.” e conta 10…1, fechando só aquela janela; queda de conexão de verdade continua com “Offline. Aguardando a reconexão.” por 90s.
 
