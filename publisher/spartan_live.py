@@ -3,6 +3,7 @@
 
 import base64
 import ctypes
+import ipaddress
 from ctypes import wintypes
 import json
 import os
@@ -23,7 +24,7 @@ from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics, QPainterP
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QLineEdit, QCheckBox, QScrollArea, QFrame, QMessageBox, QPushButton,
-    QSizePolicy, QDialog, QListWidget, QListWidgetItem, QFileDialog,
+    QSizePolicy, QDialog, QListWidget, QListWidgetItem, QFileDialog, QComboBox,
 )
 
 import numpy as np
@@ -289,22 +290,46 @@ def looks_like_ip(host):
     return True
 
 
-def notify_targets(host, action):
+def is_private_host(host):
+    text = clean_host(host, "").strip("[]").lower()
+    if not text:
+        return False
+    if text == "localhost" or text.endswith(".local") or text.endswith(".lan"):
+        return True
+    try:
+        ip = ipaddress.ip_address(text)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def site_targets(host, path):
     text = clean_host(host, "")
-    if action not in ("stop", "claim", "switch", "thumb", "viewers", "share", "login") or not text:
+    if not text:
         return []
-    local = f"http://{text}:8097/api/{action}"
-    if looks_like_ip(text):
-        return [local]
-    return [f"https://{text}/api/{action}", local]
+    # Nunca manda senha por HTTP para um host público. IP privado/LAN usa o
+    # endereço direto; domínio público exige HTTPS.
+    if looks_like_ip(text) and not is_private_host(text):
+        return []
+    if looks_like_ip(text) or is_private_host(text):
+        return [f"http://{text}:8097{path}"]
+    return [f"https://{text}{path}"]
 
 
-def notify_publisher(host, nick, user, password, action, extra=None):
+def notify_targets(host, action):
+    if action not in ("stop", "claim", "switch", "thumb", "viewers", "share", "login"):
+        return []
+    return site_targets(host, f"/api/{action}")
+
+
+def notify_publisher(host, nick, user, password, action, extra=None, room=""):
     """Avisa o site. Devolve "ok", "auth" (conta recusada), "net" ou "" (nada a fazer)."""
     targets = notify_targets(host, action)
     if not targets or not nick or not user or not password:
         return ""
     payload = {"name": nick, "user": user, "password": password}
+    if room:
+        payload["room"] = room
     if isinstance(extra, dict):
         payload.update(extra)
     body = json.dumps(payload).encode("utf-8")
@@ -333,8 +358,8 @@ def notify_publisher(host, nick, user, password, action, extra=None):
     return "auth" if refused else "net"
 
 
-def notify_stopped(host, nick, user, password):
-    notify_publisher(host, nick, user, password, "stop")
+def notify_stopped(host, nick, user, password, room=""):
+    notify_publisher(host, nick, user, password, "stop", room)
 
 
 def login_account(host, user, password):
@@ -377,6 +402,93 @@ def login_account(host, user, password):
         log_event(f"login aceito apelido={user}")
         return "ok", str(data.get("role") or ""), bool(data.get("mustChange"))
     return "net", "", False
+
+
+def clean_room_list(raw):
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "").strip().lower()
+        slug = str(item.get("slug") or "").strip().lower()
+        name = str(item.get("name") or "").strip()
+        if not rid or not name:
+            continue
+        out.append({"id": rid, "slug": slug, "name": name, "url": str(item.get("url") or "")})
+    return out
+
+
+def login_account_full(host, user, password):
+    """Login com a lista de salas e o endereço de RTMPS devolvido pelo site."""
+    targets = notify_targets(host, "login")
+    if not targets or not user or not password:
+        return {"state": "net"}
+    body = json.dumps({"user": str(user), "password": str(password)}).encode("utf-8")
+    for url in targets:
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=4) as response:
+                reply = response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            log_event(f"login recusado apelido={user} http={error.code}")
+            if error.code in (401, 403):
+                return {"state": "auth"}
+            if error.code == 429:
+                return {"state": "wait"}
+            continue
+        except Exception as error:
+            log_event(f"login falhou apelido={user} {type(error).__name__}")
+            continue
+        try:
+            data = json.loads(reply)
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        log_event(f"login aceito apelido={user} salas={len(data.get('rooms') or [])}")
+        return {
+            "state": "ok",
+            "role": str(data.get("role") or ""),
+            "mustChange": bool(data.get("mustChange")),
+            "rooms": clean_room_list(data.get("rooms")),
+            "rtmpsHost": str(data.get("rtmpsHost") or "").strip(),
+            "rtmpsPort": int(data.get("rtmpsPort") or 1936),
+        }
+    return {"state": "net"}
+
+
+def fetch_publish_token(host, user, password, room=""):
+    targets = site_targets(host, "/api/publisher/publish-token")
+    if not targets or not user or not password:
+        return {}
+    data = {"user": str(user), "password": str(password)}
+    if room:
+        data["room"] = str(room)
+    body = json.dumps(data).encode("utf-8")
+    for url in targets:
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=4) as response:
+                answer = json.loads(response.read().decode("utf-8", "replace"))
+            if isinstance(answer, dict) and answer.get("token"):
+                log_event("token de publicacao recebido")
+                return answer
+        except Exception as error:
+            log_event(f"token de publicacao falhou {type(error).__name__}")
+            continue
+    return {}
 
 
 def grab_thumb(ffmpeg, monitor):
@@ -489,20 +601,23 @@ def grab_thumb(ffmpeg, monitor):
             pass
 
 
-def upload_thumb(host, nick, user, password, data):
+def upload_thumb(host, nick, user, password, data, room=""):
     targets = notify_targets(host, "thumb")
     if not targets or not nick or not user or not password or not data:
         return
+    headers = {
+        "Content-Type": "image/jpeg",
+        "x-spartan-user": str(user),
+        "x-spartan-password": str(password),
+        "x-spartan-name": str(nick),
+    }
+    if room:
+        headers["x-spartan-room"] = str(room)
     for url in targets:
         request = urllib.request.Request(
             url,
             data=data,
-            headers={
-                "Content-Type": "image/jpeg",
-                "x-spartan-user": str(user),
-                "x-spartan-password": str(password),
-                "x-spartan-name": str(nick),
-            },
+            headers=headers,
             method="POST",
         )
         try:
@@ -592,16 +707,19 @@ def audience_status(viewers, guests, permanent=0):
     ]
 
 
-def fetch_viewers(host, nick, user, password):
-    viewers, guests, permanent, _people = fetch_audience(host, nick, user, password)
+def fetch_viewers(host, nick, user, password, room=""):
+    viewers, guests, permanent, _people = fetch_audience(host, nick, user, password, room)
     return viewers, guests, permanent
 
 
-def fetch_audience(host, nick, user, password):
+def fetch_audience(host, nick, user, password, room=""):
     targets = notify_targets(host, "viewers")
     if not targets or not nick or not user or not password:
         return 0, 0, 0, []
-    payload = json.dumps({"name": nick, "user": user, "password": password}).encode("utf-8")
+    payload_data = {"name": nick, "user": user, "password": password}
+    if room:
+        payload_data["room"] = room
+    payload = json.dumps(payload_data).encode("utf-8")
     for url in targets:
         request = urllib.request.Request(
             url,
@@ -619,13 +737,13 @@ def fetch_audience(host, nick, user, password):
     return 0, 0, 0, []
 
 
-def post_share(host, nick, user, password, guests_temp, guests_perm):
+def post_share(host, nick, user, password, guests_temp, guests_perm, room=""):
     targets = notify_targets(host, "share")
     if not targets or not nick or not user or not password:
         return False
     temp = bool(guests_temp)
     perm = bool(guests_perm)
-    payload = json.dumps({
+    payload_data = {
         "name": nick,
         "user": user,
         "password": password,
@@ -634,7 +752,10 @@ def post_share(host, nick, user, password, guests_temp, guests_perm):
         "guestsPerm": perm,
         "allowTemp": temp,
         "allowPerm": perm,
-    }).encode("utf-8")
+    }
+    if room:
+        payload_data["room"] = room
+    payload = json.dumps(payload_data).encode("utf-8")
     last = "falhou"
     for url in targets:
         request = urllib.request.Request(
@@ -5015,13 +5136,39 @@ def clean_host(value, fallback=""):
     return text or fallback
 
 
+def parse_server(value):
+    """Aceita host, host:porta, http(s)://host ou .../sala. Devolve (host, sala)."""
+    text = str(value or "").strip()
+    if not text:
+        return "", ""
+    lower = text.lower()
+    for prefix in ("https://", "http://"):
+        if lower.startswith(prefix):
+            text = text[len(prefix):]
+            break
+    text = text.split("?", 1)[0].split("#", 1)[0]
+    pieces = text.split("/")
+    host = clean_host(pieces[0], "")
+    room = ""
+    if len(pieces) > 1:
+        candidate = pieces[1].strip().lower()
+        if re.fullmatch(r"[a-z0-9_-]{2,32}", candidate or ""):
+            room = candidate
+    return host, room
+
+
 def rtmp_url(publish, nick):
-    # publish.json guarda só host e porta: a conta vem da tela (Opção 1).
+    # A conta usa token curto; o .exe antigo pode mandar password no lugar.
     user = quote(str(publish.get("user") or ""), safe="")
-    password = quote(str(publish.get("password") or ""), safe="")
-    host = clean_host(publish.get("host"), "")
-    port = int(publish.get("port") or 1935)
-    return f"rtmp://{host}:{port}/{nick}?user={user}&pass={password}"
+    secret = quote(str(publish.get("token") or publish.get("password") or ""), safe="")
+    host = clean_host(publish.get("rtmp_host") or publish.get("host"), "")
+    room = str(publish.get("room") or "").strip().strip("/")
+    if room == "principal":
+        room = ""
+    path = f"{room}/{nick}" if room else nick
+    scheme = "rtmps" if publish.get("rtmps") else "rtmp"
+    port = int(publish.get("port") or (1936 if scheme == "rtmps" else 1935))
+    return f"{scheme}://{host}:{port}/{path}?user={user}&pass={secret}"
 
 
 def clean_restream_url(value):
@@ -5570,9 +5717,16 @@ class App(QWidget):
         self._replay_dir = None
         self._site_live = True
         self._live_account = ("", "")
+        self._live_room = ""
+        self._live_room_slug = ""
+        self._live_rtmps = False
+        self._live_rtmps_host = ""
+        self._live_rtmps_port = 1935
         self._account_ok = False
         self._account_role = ""
+        self._login_host = ""
         self._login_busy = False
+        self._auto_login_done = False
         self._pending_start = False
         self._dest_edit = False
         self._secret_rewrite = False
@@ -5604,6 +5758,7 @@ class App(QWidget):
         self.after(0, self._install_tray_hook)
         self._tray_job = self.after(80, self._pump_tray)
         QApplication.instance().installEventFilter(self)
+        self.after(350, self._auto_login)
 
     def _on_dispatch(self, callback):
         try:
@@ -5763,15 +5918,32 @@ class App(QWidget):
         if etype == QEvent.Type.Wheel and hasattr(self, "scroll_area"):
             w = watched if isinstance(watched, QWidget) else None
             cur = w
+            nearest = None
             while cur is not None:
                 if isinstance(cur, VolumePill):
                     return False
+                if isinstance(cur, QScrollArea):
+                    nearest = cur
+                    break
                 cur = cur.parentWidget()
             mods = event.modifiers()
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
             delta_y = event.angleDelta().y()
             delta_x = event.angleDelta().x()
             raw = delta_y if delta_y != 0 else delta_x
+            # Popups (tela, som, microfone, qualidade) têm o próprio scroll.
+            # Deixa a roda rolar a lista deles, não o formulário de fundo.
+            if nearest is not None and nearest is not self.scroll_area:
+                if raw != 0:
+                    step = int(-raw / 120 * 48) or (-16 if raw > 0 else 16)
+                    bar = nearest.horizontalScrollBar() if shift else nearest.verticalScrollBar()
+                    if bar is not None and bar.maximum() > 0:
+                        bar.setValue(max(bar.minimum(), min(bar.maximum(), bar.value() + step)))
+                        event.accept()
+                        return True
+                return False
+            if nearest is None and w is not None and w.window() is not self:
+                return False
             if raw != 0:
                 step = int(-raw / 120 * 48) or (-16 if raw > 0 else 16)
                 bar = self.scroll_area.horizontalScrollBar() if shift else self.scroll_area.verticalScrollBar()
@@ -5822,13 +5994,21 @@ class App(QWidget):
         hbox.setContentsMargins(8, 0, 0, 0)
         hbox.setSpacing(0)
         self.account_button = _LabelProxy("Conta", bar)
-        self.account_button.setFixedHeight(34)
+        self.account_button.setFixedHeight(28)
         self.account_button.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.account_button.setFont(QFont("Segoe UI", 10))
+        self.account_button.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
         self.account_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.account_button.setStyleSheet(
-            f"QLabel {{ background-color: {self.bg}; color: {self.muted}; padding: 0px 10px; }}"
-            f"QLabel:hover {{ background-color: #2a2a2a; color: {self.fg}; }}"
+            f"""
+            QLabel {{
+                background-color: #242424; color: {self.fg};
+                border: 1px solid #4a4a4a; border-radius: 13px;
+                padding: 0px 12px; margin: 3px 4px;
+            }}
+            QLabel:hover {{
+                background-color: #302020; border-color: {self.accent}; color: #ffffff;
+            }}
+            """
         )
         self.account_button.setToolTip("Conta: servidor, Restreamer e sair.")
         self.account_button.mousePressEvent = (
@@ -6167,6 +6347,43 @@ class App(QWidget):
         self.password_entry.returnPressed.connect(self._login_click)
         self.account_row = account_row
         self._content_layout.addWidget(account_row)
+
+        room_row = QWidget(self.content)
+        room_bar = QHBoxLayout(room_row)
+        room_bar.setContentsMargins(0, 0, 0, 0)
+        room_bar.setSpacing(8)
+        room_lbl = QLabel("Sala", room_row)
+        room_lbl.setFont(QFont("Segoe UI", 10))
+        room_lbl.setStyleSheet(f"color: {self.muted};")
+        room_bar.addWidget(room_lbl)
+        self.room_combo = QComboBox(room_row)
+        self.room_combo.setFont(QFont("Segoe UI", 10))
+        self.room_combo.setFixedHeight(34)
+        self.room_combo.setStyleSheet(
+            f"""
+            QComboBox {{
+                background-color: {self.field}; color: {self.fg};
+                border: 1px solid #343434; border-radius: 8px; padding: 0 10px;
+            }}
+            QComboBox:focus {{ border: 1px solid {self.accent}; }}
+            QComboBox QAbstractItemView {{
+                background-color: {self.field}; color: {self.fg};
+                selection-background-color: {self.accent};
+                border: 1px solid #343434;
+            }}
+            """
+        )
+        self.room_combo.currentIndexChanged.connect(self._room_changed)
+        room_bar.addWidget(self.room_combo, 1)
+        self.room_row = room_row
+        self.room_row.hide()
+        self._content_layout.addWidget(room_row)
+        self._rooms = []
+        self._room_id = str(self.settings.get("room") or "")
+        self._room_slug = ""
+        self._rtmps_host = ""
+        self._rtmps_port = 1936
+        self._rtmps = False
         dest_check_style = (
             f"""
             QCheckBox {{ color: {self.fg}; spacing: 6px; }}
@@ -6796,7 +7013,11 @@ class App(QWidget):
         def worker():
             if seq != self._share_seq:
                 return
-            post_share(host, nick, user, password, temp, perm)
+            room = getattr(self, "_live_room", "")
+            if room:
+                post_share(host, nick, user, password, temp, perm, room)
+            else:
+                post_share(host, nick, user, password, temp, perm)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -6940,13 +7161,13 @@ class App(QWidget):
                 if nick and host and user and password:
                     threading.Thread(
                         target=self._poll_viewers_worker,
-                        args=(host, nick, user, password),
+                        args=(host, nick, user, password, getattr(self, "_live_room", "")),
                         daemon=True,
                     ).start()
 
-    def _poll_viewers_worker(self, host, nick, user, password):
+    def _poll_viewers_worker(self, host, nick, user, password, room=""):
         # Não reenvia share aqui: um POST atrasado apagava o permanente com estado velho.
-        viewers, guests, permanent, people = fetch_audience(host, nick, user, password)
+        viewers, guests, permanent, people = fetch_audience(host, nick, user, password, room)
         if not self.running or self.stopping or self.live_nick != nick:
             return
         if (
@@ -6979,12 +7200,15 @@ class App(QWidget):
         if 0 <= saved_idx < len(getattr(self, "monitors", [])) and self.monitors[saved_idx].get("kind") == "window":
             saved_idx = 0
         secret = str(self.password.get() if hasattr(self, "password") else "")
+        host, link_room = parse_server(self.host.get())
+        room = str(getattr(self, "_room_id", "") or link_room or "")
         data = {
             "nick": clean_nick(self.nick.get()),
             # Só neste computador (%APPDATA%) e criptografada pelo DPAPI do Windows:
             # Sair apaga. O antigo "password" em texto puro não é mais escrito.
             "password_enc": protect_secret(secret),
-            "host": clean_host(self.host.get(), ""),
+            "host": host,
+            "room": room,
             "site": bool(self.site_check.isChecked()) if hasattr(self, "site_check") else True,
             "restream": clean_restream_url(self.restream.get()) if hasattr(self, "restream") else "",
             "restream_on": bool(self.restream_check.isChecked()) if hasattr(self, "restream_check") else False,
@@ -7033,6 +7257,8 @@ class App(QWidget):
             self.restream_entry.setEnabled(on)
         if hasattr(self, "replay_check"):
             self.replay_check.setEnabled(on)
+        if hasattr(self, "room_combo"):
+            self.room_combo.setEnabled(bool(on and getattr(self, "_account_ok", False) and getattr(self, "_rooms", [])))
 
     def _paint_start_button(self):
         if self.running:
@@ -7057,6 +7283,58 @@ class App(QWidget):
         secret = self.password.get() if hasattr(self, "password") else ""
         return account_credentials(name, secret)
 
+    def _room_changed(self, *_args):
+        rid = str(self.room_combo.currentData() or "") if hasattr(self, "room_combo") else ""
+        if not rid:
+            return
+        self._room_id = rid
+        room = next((row for row in getattr(self, "_rooms", []) if row.get("id") == rid), None)
+        self._room_slug = str(room.get("slug") or "") if room else ""
+        try:
+            self.save_settings()
+        except Exception:
+            pass
+
+    def _populate_rooms(self, rooms, explicit=""):
+        self._rooms = list(rooms or [])
+        self.room_combo.blockSignals(True)
+        self.room_combo.clear()
+        for room in self._rooms:
+            label = room.get("name") or room.get("id")
+            if room.get("slug"):
+                label = f"{label} · /{room['slug']}"
+            self.room_combo.addItem(label, room.get("id"))
+        wanted = str(explicit or "").strip().lower()
+        saved = str(getattr(self, "_room_id", "") or "").strip().lower()
+        desired = ""
+        if wanted:
+            for room in self._rooms:
+                if room.get("id") == wanted or room.get("slug") == wanted:
+                    desired = room.get("id")
+                    break
+        if not desired and saved:
+            for room in self._rooms:
+                if room.get("id") == saved:
+                    desired = room.get("id")
+                    break
+        if not desired and self._rooms:
+            desired = self._rooms[0].get("id")
+        index = self.room_combo.findData(desired) if desired else -1
+        if index < 0 and self._rooms:
+            index = 0
+        if index >= 0:
+            self.room_combo.setCurrentIndex(index)
+        self.room_combo.blockSignals(False)
+        if index >= 0:
+            self._room_id = str(self.room_combo.currentData() or "")
+            room = next((row for row in self._rooms if row.get("id") == self._room_id), None)
+            self._room_slug = str(room.get("slug") or "") if room else ""
+        else:
+            self._room_id = ""
+            self._room_slug = ""
+        self.room_row.setVisible(bool(self._account_ok and self._rooms))
+        self.room_combo.setEnabled(bool(self._account_ok and self._rooms and not self.running))
+
     def _apply_login_state(self, ok):
         """Logado: somem apelido, senha, servidor e Restreamer; no topo fica Conta."""
         self._account_ok = bool(ok)
@@ -7064,6 +7342,10 @@ class App(QWidget):
             self._dest_edit = False
         if hasattr(self, "account_row"):
             self.account_row.setVisible(not self._account_ok)
+        if hasattr(self, "room_row"):
+            self.room_row.setVisible(bool(self._account_ok and getattr(self, "_rooms", [])))
+        if hasattr(self, "room_combo"):
+            self.room_combo.setEnabled(bool(self._account_ok and getattr(self, "_rooms", []) and not self.running))
         self._paint_dest_edit()
         button = getattr(self, "account_button", None)
         if button is not None:
@@ -7071,11 +7353,24 @@ class App(QWidget):
             button.setText(f"Conta · {nick}" if self._account_ok and nick else "Conta")
             button.setVisible(self._account_ok)
             button.setToolTip(
-                f"Conta de {nick}: servidor, Restreamer e sair."
+                f"Conta de {nick}: sala, servidor, Restreamer e sair."
                 if self._account_ok and nick
                 else "Conta: servidor, Restreamer e sair."
             )
         self._sync_viewport()
+
+    def _auto_login(self):
+        if getattr(self, "_auto_login_done", False) or self.running or self._login_busy or getattr(self, "_account_ok", False):
+            return
+        self._auto_login_done = True
+        if not hasattr(self, "site_check") or not self.site_check.isChecked():
+            return
+        nick = clean_nick(self.nick.get())
+        secret = str(self.password.get() if hasattr(self, "password") else "")
+        host, _room = parse_server(self.host.get())
+        if not nick or not secret or not host:
+            return
+        self._login_click(silent=True)
 
     def _paint_dest_edit(self):
         """Servidor e Restreamer: sempre à mostra fora da conta, opcionais dentro dela."""
@@ -7117,32 +7412,31 @@ class App(QWidget):
         self._account_popup = popup
         popup.show()
 
-    def _login_click(self):
+    def _login_click(self, silent=False):
         """Botão Entrar: confere a conta no site em segundo plano."""
         if getattr(self, "_login_busy", False):
             return
         nick = clean_nick(self.nick.get())
         self.nick.set(nick)
-        host = clean_host(self.host.get(), "")
+        host, link_room = parse_server(self.host.get())
         self.host.set(host)
         secret = str(self.password.get() if hasattr(self, "password") else "")
         user, password = account_credentials(nick, secret)
+        problems = []
         if not valid_nick(nick):
-            self._pending_start = False
-            QMessageBox.critical(self, "Spartan Live", "O apelido precisa ter 2 a 24 letras em minúscula, sem acento, números, _ ou -.")
-            return
+            problems.append("O apelido precisa ter 2 a 24 letras em minúscula, sem acento, números, _ ou -.")
         if not host:
-            self._pending_start = False
-            QMessageBox.critical(self, "Spartan Live", "Falta o servidor neste programa.")
-            return
+            problems.append("Falta o servidor neste programa.")
         if not user or not password:
-            self._pending_start = False
-            QMessageBox.critical(
-                self,
-                "Spartan Live",
+            problems.append(
                 "Digita a senha da sua conta do site.\n\nEla é a mesma do login na página. "
-                "Se ainda não tem conta, pede pro admin criar a sua em Contas de acesso.",
+                "Se ainda não tem conta, pede pro admin criar a sua em Contas de acesso."
             )
+        if problems:
+            self._pending_start = False
+            self.set_status(problems[0].split("\n")[0])
+            if not silent:
+                QMessageBox.critical(self, "Spartan Live", problems[0])
             return
         self._login_busy = True
         if hasattr(self, "login_button"):
@@ -7151,29 +7445,68 @@ class App(QWidget):
         self.set_status("Conferindo a conta no site…")
 
         def worker():
-            state, role, must_change = login_account(host, user, password)
-            self.after(0, lambda: self._login_done(state, role, must_change))
+            result = login_account_full(host, user, password)
+            self.after(0, lambda: self._login_done(result, link_room, silent))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _login_done(self, state, role="", must_change=False):
+    def _login_done(self, result, link_room="", silent=False, _legacy_must=False):
         """Fim do Entrar. Recusa, 429 e falta de rede deixam o formulário à mostra."""
         self._login_busy = False
         if hasattr(self, "login_button"):
             self.login_button.setEnabled(True)
             self.login_button.config(text="Entrar")
+        if not isinstance(result, dict):
+            # Compatibilidade com chamadas antigas (estado, papel, troca_senha).
+            result = {
+                "state": str(result or ""),
+                "role": str(link_room or ""),
+                "mustChange": bool(silent),
+                "rooms": [{"id": "principal", "slug": "", "name": "Sala principal", "url": "/"}],
+                "rtmpsHost": "",
+                "rtmpsPort": 1935,
+            }
+        state = str((result or {}).get("state") or "net")
         if state == "ok":
-            self._account_role = str(role or "")
+            self._account_role = str(result.get("role") or "")
+            self._login_host = clean_host(self.host.get(), "")
+            self._rtmps_host = str(result.get("rtmpsHost") or "").strip()
+            self._rtmps_port = int(result.get("rtmpsPort") or 1936)
+            self._rtmps = bool(self._rtmps_host)
+            rooms = result.get("rooms") if isinstance(result.get("rooms"), list) else []
+            self._populate_rooms(rooms, link_room)
+            if result.get("mustChange"):
+                self._apply_login_state(False)
+                self.set_status("Conta do primeiro acesso: troque a senha no site antes de transmitir.")
+                self._pending_start = False
+                if not silent:
+                    QMessageBox.information(
+                        self,
+                        "Spartan Live",
+                        "Essa conta ainda está com a senha do primeiro acesso.\n\n"
+                        "Abra o site, troque a senha e clique em Entrar de novo.",
+                    )
+                return
+            if not rooms:
+                self._apply_login_state(False)
+                self.set_status("Sua conta não tem acesso a nenhuma sala. Peça ao admin.")
+                self._pending_start = False
+                return
+            self._apply_login_state(True)
             try:
                 self.save_settings()
             except OSError:
                 pass
-            self._apply_login_state(True)
             nick = clean_nick(self.nick.get())
-            if must_change:
-                self.set_status("Conta do primeiro acesso: troque a senha no site antes de transmitir.")
+            wanted = str(link_room or "").strip().lower()
+            has_link_room = not wanted or any(
+                room.get("id") == wanted or room.get("slug") == wanted for room in rooms
+            )
+            if not has_link_room:
+                self.set_status("Sua conta não tem acesso à sala do link. Escolha uma das suas salas.")
             else:
-                self.set_status(f"Conta de {nick} conferida.")
+                selected = next((room for room in rooms if room.get("id") == self._room_id), rooms[0])
+                self.set_status(f"Conta de {nick} conferida · sala {selected.get('name') or selected.get('id')}.")
             if getattr(self, "_pending_start", False):
                 self._pending_start = False
                 self.start()
@@ -7182,22 +7515,26 @@ class App(QWidget):
         self._apply_login_state(False)
         if state == "auth":
             self.set_status("Conta ou senha não conferem.")
-            QMessageBox.critical(
-                self,
-                "Spartan Live",
-                "Conta ou senha não conferem.\n\nUse a mesma senha do login na página. "
-                "Se a conta ainda está com a senha do primeiro acesso, troque no site.",
-            )
+            if not silent:
+                QMessageBox.critical(
+                    self,
+                    "Spartan Live",
+                    "Conta ou senha não conferem.\n\nUse a mesma senha do login na página. "
+                    "Se a conta ainda está com a senha do primeiro acesso, troque no site.",
+                )
         elif state == "wait":
             self.set_status("Tentativas demais. Espere uns minutos e tente de novo.")
-            QMessageBox.critical(self, "Spartan Live", "Tentativas demais. Espere uns minutos e tente de novo.")
+            if not silent:
+                QMessageBox.critical(self, "Spartan Live", "Tentativas demais. Espere uns minutos e tente de novo.")
         else:
-            self.set_status("Não consegui chegar no servidor.")
-            QMessageBox.critical(
-                self,
-                "Spartan Live",
-                "Não consegui chegar no servidor.\n\nConfere o endereço do servidor e a internet.",
-            )
+            self.set_status("Não consegui chegar no servidor. Use o link https do site.")
+            if not silent:
+                QMessageBox.critical(
+                    self,
+                    "Spartan Live",
+                    "Não consegui chegar no servidor.\n\nConfere o endereço do servidor e a internet. "
+                    "Para transmitir de fora, use o link https do site, não um IP.",
+                )
 
     def _logout(self):
         """Sair: apaga a senha da memória e do config.json e volta o formulário."""
@@ -7219,8 +7556,13 @@ class App(QWidget):
     def start(self):
         nick = clean_nick(self.nick.get())
         self.nick.set(nick)
-        host = clean_host(self.host.get(), "")
+        host, link_room = parse_server(self.host.get())
         self.host.set(host)
+        if getattr(self, "_account_ok", False) and host != getattr(self, "_login_host", host):
+            self._pending_start = True
+            self._apply_login_state(False)
+            self._login_click()
+            return
         raw_restream = str(self.restream.get() or "").strip() if hasattr(self, "restream") else ""
         restream = clean_restream_url(raw_restream)
         restream_wanted = bool(self.restream_check.isChecked()) if hasattr(self, "restream_check") else bool(raw_restream)
@@ -7264,6 +7606,45 @@ class App(QWidget):
             self._pending_start = True
             self._login_click()
             return
+
+        if site_on:
+            wanted = str(link_room or "").strip().lower()
+            if wanted:
+                index = next(
+                    (
+                        i
+                        for i, room in enumerate(getattr(self, "_rooms", []))
+                        if room.get("id") == wanted or room.get("slug") == wanted
+                    ),
+                    -1,
+                )
+                if index < 0:
+                    QMessageBox.critical(
+                        self,
+                        "Spartan Live",
+                        "Sua conta não tem acesso à sala desse link. Escolha uma das suas salas.",
+                    )
+                    return
+                self.room_combo.setCurrentIndex(index)
+                self._room_changed()
+            if not getattr(self, "_rooms", []) or not self._room_id:
+                QMessageBox.critical(
+                    self,
+                    "Spartan Live",
+                    "Sua conta não tem acesso a nenhuma sala. Peça ao admin para liberar uma.",
+                )
+                return
+            self._live_room = self._room_id
+            self._live_room_slug = self._room_slug
+            self._live_rtmps = bool(self._rtmps)
+            self._live_rtmps_host = self._rtmps_host or host
+            self._live_rtmps_port = int(self._rtmps_port or 1936) if self._live_rtmps else 1935
+        else:
+            self._live_room = ""
+            self._live_room_slug = ""
+            self._live_rtmps = False
+            self._live_rtmps_host = ""
+            self._live_rtmps_port = 1935
 
         self.save_settings()
         self.running = True
@@ -7314,10 +7695,26 @@ class App(QWidget):
 
         publish = dict(self.publish)
         publish["host"] = host
+        publish["room"] = str(getattr(self, "_live_room_slug", "") or "")
+        publish["rtmp_host"] = str(getattr(self, "_live_rtmps_host", "") or host)
+        publish["rtmps"] = bool(getattr(self, "_live_rtmps", False))
+        publish["port"] = int(getattr(self, "_live_rtmps_port", 1935) or 1935)
         account = getattr(self, "_live_account", ("", "")) or ("", "")
         publish["user"], publish["password"] = account
         site_on = bool(getattr(self, "_site_live", True))
         restream = str(getattr(self, "_restream_live", "") or "")
+        if site_on and host:
+            token = fetch_publish_token(host, publish["user"], publish["password"], getattr(self, "_live_room", ""))
+            if not token or not token.get("token"):
+                self.live_nick = ""
+                self.live_host = ""
+                self.after(0, lambda: self._fail("Não consegui pegar a chave de transmissão. Confira a conta e a sala."))
+                return
+            publish["token"] = str(token.get("token") or "")
+            if token.get("rtmpsHost"):
+                publish["rtmp_host"] = str(token.get("rtmpsHost"))
+                publish["rtmps"] = True
+                publish["port"] = int(token.get("rtmpsPort") or 1936)
         site_url = rtmp_url(publish, nick) if site_on and host else ""
         url = site_url or restream
         _key, _label, width, height, fps = self.selected_quality()
@@ -7333,7 +7730,13 @@ class App(QWidget):
         adapters = list_dxgi_adapters()
         log_event(format_dxgi_adapters_log(adapters, pick_best_dxgi_adapter(adapters)))
         if site_on:
-            status = notify_publisher(host, nick, publish["user"], publish["password"], "claim")
+            room = getattr(self, "_live_room", "")
+            if room:
+                status = notify_publisher(
+                    host, nick, publish["user"], publish["password"], "claim", room=room,
+                )
+            else:
+                status = notify_publisher(host, nick, publish["user"], publish["password"], "claim")
             if credentials_denied(status):
                 # Sem conta válida não adianta abrir o ffmpeg: o motor ia recusar do mesmo jeito.
                 self.live_nick = ""
@@ -7600,7 +8003,11 @@ class App(QWidget):
         log_event(f"troca de {'qualidade' if kind == 'quality' else 'tela'} apelido={nick or '-'}")
         user, password = self._live_creds()
         try:
-            notify_publisher(host, nick, user, password, "switch", {"kind": kind})
+            room = getattr(self, "_live_room", "")
+            if room:
+                notify_publisher(host, nick, user, password, "switch", {"kind": kind}, room)
+            else:
+                notify_publisher(host, nick, user, password, "switch", {"kind": kind})
         finally:
             if ticket == self._switch_ticket:
                 self._switch_ready = True
@@ -8184,17 +8591,17 @@ class App(QWidget):
         user, password = self._live_creds()
         threading.Thread(
             target=self._thumb_job,
-            args=(ffmpeg, monitor, host, nick, user, password),
+            args=(ffmpeg, monitor, host, nick, user, password, getattr(self, "_live_room", "")),
             daemon=True,
         ).start()
 
-    def _thumb_job(self, ffmpeg, monitor, host, nick, user, password):
+    def _thumb_job(self, ffmpeg, monitor, host, nick, user, password, room=""):
         if not ffmpeg or self.stopping or self.live_nick != nick:
             return
         data = grab_thumb(ffmpeg, monitor)
         if not data or self.stopping or self.live_nick != nick:
             return
-        upload_thumb(host, nick, user, password, data)
+        upload_thumb(host, nick, user, password, data, room)
 
     def _fail(self, text):
         self.running = False
@@ -8264,7 +8671,11 @@ class App(QWidget):
         self.live_nick = ""
         log_event(f"parado apelido={nick}")
         user, password = self._live_creds()
-        notify_stopped(host, nick, user, password)
+        room = getattr(self, "_live_room", "")
+        if room:
+            notify_stopped(host, nick, user, password, room)
+        else:
+            notify_stopped(host, nick, user, password)
 
     def destroy(self):
         try:

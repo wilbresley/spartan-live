@@ -7,6 +7,8 @@ import { hashPassword, passwordStamp, verifyPassword } from "./password.mjs";
 // próprio nome e a grade mostra esse nome. Por isso o formato é o mesmo do antigo
 // apelido ASCII que o programa e o site já exigem.
 export const USER_RE = /^[a-z0-9_-]{2,24}$/;
+export const ROOM_ID_RE = /^[a-z0-9_-]{2,32}$/;
+export const PRINCIPAL_ROOM_ID = "principal";
 export const ROLE_ADMIN = "admin";
 export const ROLE_USER = "user";
 export const FIRST_ACCESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -29,6 +31,27 @@ const BLOCKED = new Set([
 
 export function normalizeUserName(raw) {
   return String(raw || "").trim().toLowerCase();
+}
+
+export function sanitizeRoomIds(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const id = String(item || "").trim().toLowerCase();
+    if (id !== PRINCIPAL_ROOM_ID && !ROOM_ID_RE.test(id)) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function userInRoom(user, roomId) {
+  const id = String(roomId || "");
+  if (!id || !user) return false;
+  if (user.role === ROLE_ADMIN) return true;
+  return sanitizeRoomIds(user.rooms).includes(id);
 }
 
 export function validUserName(name) {
@@ -91,6 +114,7 @@ export function publicUser(user, now = Date.now()) {
     lastLoginAt: Number(user?.lastLoginAt || 0),
     firstAccessExp: usable ? Number(first.exp) : 0,
     firstAccessUsable: usable,
+    rooms: sanitizeRoomIds(user?.rooms),
   };
 }
 
@@ -144,12 +168,18 @@ function issueToken(user, now, ttl) {
   return token;
 }
 
-export function createUser(store, name, { role = ROLE_USER, now = Date.now(), ttl = FIRST_ACCESS_TTL_MS } = {}) {
+export function createUser(store, name, {
+  role = ROLE_USER,
+  now = Date.now(),
+  ttl = FIRST_ACCESS_TTL_MS,
+  rooms = [PRINCIPAL_ROOM_ID],
+} = {}) {
   const user = normalizeUserName(name);
   if (!validUserName(user)) {
     return { store, error: "O nome precisa ter de 2 a 24 letras, números, _ ou -", status: 400 };
   }
   if (findUser(store, user)) return { store, error: "Já existe um usuário com esse nome.", status: 409 };
+  if (!Array.isArray(rooms)) return { store, error: "Lista de salas inválida.", status: 400 };
   const record = {
     user,
     role: role === ROLE_ADMIN ? ROLE_ADMIN : ROLE_USER,
@@ -157,6 +187,7 @@ export function createUser(store, name, { role = ROLE_USER, now = Date.now(), tt
     createdAt: now,
     passwordAt: 0,
     lastLoginAt: 0,
+    rooms: sanitizeRoomIds(rooms),
   };
   const token = issueToken(record, now, ttl);
   store.users.push(record);
@@ -177,6 +208,15 @@ export function resetUserPassword(store, name, { now = Date.now(), ttl = FIRST_A
   user.passwordAt = 0;
   const token = issueToken(user, now, ttl);
   return { store, user, token };
+}
+
+export function setUserRooms(store, name, rooms, now = Date.now()) {
+  const user = findUser(store, name);
+  if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  if (!Array.isArray(rooms)) return { store, error: "Lista de salas inválida.", status: 400 };
+  user.rooms = sanitizeRoomIds(rooms);
+  user.roomsAt = now;
+  return { store, user };
 }
 
 export function deleteUser(store, name) {
@@ -224,6 +264,7 @@ function normalizeRecord(raw, fallbackNow) {
     createdAt: Number(raw.createdAt) || fallbackNow,
     passwordAt: Number(raw.passwordAt) || 0,
     lastLoginAt: Number(raw.lastLoginAt) || 0,
+    rooms: Array.isArray(raw.rooms) ? sanitizeRoomIds(raw.rooms) : [PRINCIPAL_ROOM_ID],
   };
   if (looksLikeHash(raw)) {
     record.salt = raw.salt;
@@ -318,6 +359,7 @@ function bootstrapAdmin(adminUser, legacy) {
     createdAt: legacy?.now || Date.now(),
     passwordAt: legacy?.now || 0,
     lastLoginAt: 0,
+    rooms: [PRINCIPAL_ROOM_ID],
   };
   if (legacy) {
     user.salt = legacy.salt;

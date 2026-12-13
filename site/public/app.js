@@ -63,6 +63,14 @@ import {
 } from "./users-ui.mjs";
 import { identityLabel } from "./identity-label.mjs";
 
+// A sala vem do primeiro segmento da URL. "/" é a principal; /rpg é a sala rpg.
+const pathFirst = location.pathname.split("/").filter(Boolean)[0] || "";
+const ROOM_SLUG = pathFirst && pathFirst !== "index.html" ? pathFirst : "";
+const ROOM_BASE = ROOM_SLUG ? `/${ROOM_SLUG}` : "";
+const roomApi = (path) => `${ROOM_BASE}${path}`;
+let accessibleRooms = [];
+let currentRoomId = ROOM_SLUG || "principal";
+
 const loginView = document.querySelector("#login-view");
 const passwordView = document.querySelector("#password-view");
 const appView = document.querySelector("#app-view");
@@ -139,6 +147,14 @@ const mGearBtn = document.querySelector("#m-gear");
 const mDrawerClose = document.querySelector("#m-drawer-close");
 const mTheaterX = document.querySelector("#m-theater-x");
 const mSettings = document.querySelector("#m-settings");
+const roomPicker = document.querySelector("#room-picker");
+const roomPickerList = document.querySelector("#room-picker-list");
+const noRoomView = document.querySelector("#no-room-view");
+const noRoomTitle = document.querySelector("#no-room-title");
+const noRoomText = document.querySelector("#no-room-text");
+const noRoomList = document.querySelector("#no-room-list");
+const roomsSwitchPop = document.querySelector("#rooms-switch-pop");
+const roomsSwitchList = document.querySelector("#rooms-switch-list");
 const mobileHomes = new Map();
 
 function pinMobileHome(node) {
@@ -202,6 +218,7 @@ function openMobileSettings() {
   closeMobileDrawer();
   mSettings?.classList.remove("hidden");
   paintMobileSettings();
+  void maybeEnsureTempInvite();
 }
 
 function closeMobileSettings() {
@@ -217,6 +234,7 @@ function openPcSettings() {
   mSettings?.classList.remove("hidden");
   requestAnimationFrame(() => mSettings?.classList.add("is-open"));
   paintMobileSettings();
+  void maybeEnsureTempInvite();
 }
 
 function pinMobileFrame() {
@@ -900,7 +918,7 @@ function watchPayload(names) {
 
 function pingWatch(names) {
   if (!storedNick() || !names.length) return;
-  fetch("/api/watch", {
+  fetch(roomApi("/api/watch"), {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -1056,7 +1074,7 @@ function paintAudienceList() {
 async function openAudience() {
   if (viewerRole === "guest") return;
   try {
-    const data = await api("/api/audience");
+    const data = await api(roomApi("/api/audience"));
     audienceCache = Array.isArray(data.lives) ? data.lives : [];
     audienceLive = "";
     audiencePop.classList.remove("hidden");
@@ -1124,6 +1142,172 @@ function applyViewer(me) {
   document.body.dataset.guest = viewerRole === "guest" ? "1" : "";
   paintAdminTools();
   paintWhoami();
+  paintRoomControls();
+}
+
+function paintRoomControls() {
+  const showSwitch = viewerRole !== "guest" && accessibleRooms.length > 1;
+  document.querySelector("#m-set-rooms-group")?.classList.toggle("hidden", !showSwitch);
+  const current = accessibleRooms.find((room) => room.id === currentRoomId);
+  const label = document.querySelector("#m-set-rooms-val");
+  if (label) label.textContent = current?.name || "Abrir";
+}
+
+function roomPickUrl(room) {
+  return room?.id === "principal" ? "/?sala=principal" : (room?.url || "/");
+}
+
+function renderRoomChoices(container, rooms, { currentId = "", disabledCurrent = false } = {}) {
+  if (!container) return;
+  container.replaceChildren();
+  for (const room of rooms || []) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "room-pick";
+    const isCurrent = disabledCurrent && room.id === currentId;
+    button.textContent = isCurrent ? `${room.name} · Atual` : room.name;
+    if (isCurrent) {
+      button.disabled = true;
+      button.setAttribute("aria-current", "true");
+    } else {
+      button.addEventListener("click", () => {
+        if (isCurrent) return;
+        location.assign(roomPickUrl(room));
+      });
+    }
+    container.append(button);
+  }
+}
+
+function hideRoomViews() {
+  roomPicker?.classList.add("hidden");
+  noRoomView?.classList.add("hidden");
+}
+
+function showRoomPicker(rooms) {
+  hideGuestGone();
+  loginView.classList.add("hidden");
+  passwordView.classList.add("hidden");
+  appView.classList.add("hidden");
+  hideNickGate();
+  hideViewModeAsk();
+  noRoomView?.classList.add("hidden");
+  renderRoomChoices(roomPickerList, rooms);
+  roomPicker?.classList.remove("hidden");
+}
+
+function showNoRoom(rooms, room = null) {
+  hideGuestGone();
+  loginView.classList.add("hidden");
+  passwordView.classList.add("hidden");
+  appView.classList.add("hidden");
+  hideNickGate();
+  hideViewModeAsk();
+  roomPicker?.classList.add("hidden");
+  if (room) {
+    if (noRoomTitle) noRoomTitle.textContent = "Sem acesso a esta sala";
+    if (noRoomText) noRoomText.textContent = `Sua conta não tem acesso à sala ${room.name}. Escolha uma das suas salas abaixo.`;
+  } else {
+    if (noRoomTitle) noRoomTitle.textContent = "Sem acesso";
+    if (noRoomText) noRoomText.textContent = "Sua conta não tem acesso a nenhuma sala. Peça ao admin para liberar uma.";
+  }
+  renderRoomChoices(noRoomList, rooms || []);
+  noRoomView?.classList.remove("hidden");
+}
+
+function openRoomsSwitch() {
+  if (viewerRole === "guest") return;
+  if (roomsSwitchPop && !roomsSwitchPop.classList.contains("hidden")) {
+    closeRoomsSwitch();
+    return;
+  }
+  api(roomApi("/api/me"))
+    .then((me) => {
+      accessibleRooms = Array.isArray(me.rooms) ? me.rooms : accessibleRooms;
+      currentRoomId = me.room?.id || currentRoomId;
+      renderRoomChoices(roomsSwitchList, accessibleRooms, { currentId: currentRoomId, disabledCurrent: true });
+      roomsSwitchPop?.classList.remove("hidden");
+    })
+    .catch(() => {});
+}
+
+function closeRoomsSwitch() {
+  roomsSwitchPop?.classList.add("hidden");
+}
+
+async function maybeEnsureTempInvite() {
+  if (viewerRole === "guest" || guestTempInvite || guestPicking) return;
+  if (!accessibleRooms.length) return;
+  try {
+    if (!guestTempInvite) await loadGuestBar();
+    if (guestTempInvite) return;
+    await api(roomApi("/api/guest"), {
+      method: "POST",
+      body: JSON.stringify({ hours: 24 }),
+    });
+    await loadGuestBar();
+    showGuestWarn("Novo link de 24h gerado.");
+  } catch (error) {
+    if (error.status === 409) await loadGuestBar();
+  }
+}
+
+async function boot() {
+  hideRoomViews();
+  let me;
+  try {
+    me = await api(roomApi("/api/me"));
+  } catch (error) {
+    if (error.guestEnded) {
+      showGuestGone(error.guestEnd);
+      return;
+    }
+    showLogin();
+    return;
+  }
+  applyViewer(me);
+  accessibleRooms = Array.isArray(me.rooms) ? me.rooms : [];
+  currentRoomId = me.room?.id || (ROOM_SLUG || "principal");
+  paintRoomControls();
+  if (me.mustChange) {
+    showPasswordGate();
+    return;
+  }
+  if (viewerRole === "guest") {
+    const target = accessibleRooms[0] || null;
+    const targetBase = target?.id === "principal" ? "" : (target?.url || "");
+    if (target && targetBase !== ROOM_BASE) {
+      location.replace(targetBase || "/");
+      return;
+    }
+    if (Number(me.exp) > Date.now()) {
+      if (viewerGuestKind === "permanent") guestPermInvite = { exp: me.exp };
+      else guestTempInvite = { exp: me.exp };
+    }
+    return enterApp();
+  }
+  if (ROOM_BASE) {
+    if (me.roomAllowed === false) {
+      showNoRoom(accessibleRooms, me.room);
+      return;
+    }
+    return enterApp();
+  }
+  const explicitPrincipal = new URLSearchParams(location.search).get("sala") === "principal";
+  if (!accessibleRooms.length) {
+    showNoRoom([], null);
+    return;
+  }
+  if (accessibleRooms.length === 1) {
+    const only = accessibleRooms[0];
+    if (only.id === "principal") return enterApp();
+    location.replace(only.url);
+    return;
+  }
+  if (explicitPrincipal && accessibleRooms.some((room) => room.id === "principal")) {
+    return enterApp();
+  }
+  showRoomPicker(accessibleRooms);
 }
 
 function paintGuest() {
@@ -1169,7 +1353,7 @@ function paintGuest() {
 async function loadGuestBar() {
   if (viewerRole === "guest") return;
   try {
-    const data = await api("/api/guest");
+    const data = await api(roomApi("/api/guest"));
     guestTempInvite = data.temporary?.active ? data.temporary : null;
     guestPermInvite = data.permanent?.active ? data.permanent : null;
   } catch (error) {
@@ -1183,11 +1367,16 @@ function showLogin() {
   pendingChime = null;
   stopAll();
   hideGuestGone();
+  hideRoomViews();
+  closeRoomsSwitch();
+  accessibleRooms = [];
+  currentRoomId = "principal";
   viewerRole = "owner";
   viewerIsAdmin = false;
   viewerUser = "";
   viewerGuestKind = "";
   paintAdminTools();
+  paintRoomControls();
   paintWhoami();
   closeUsers();
   guestTempInvite = null;
@@ -1220,6 +1409,7 @@ function showPasswordGate() {
   pendingChime = null;
   stopAll();
   hideGuestGone();
+  hideRoomViews();
   hideNickGate();
   closeAudience();
   loginView.classList.add("hidden");
@@ -1229,6 +1419,7 @@ function showPasswordGate() {
 
 function showApp() {
   hideGuestGone();
+  hideRoomViews();
   loginView.classList.add("hidden");
   passwordView.classList.add("hidden");
   appView.classList.remove("hidden");
@@ -1540,7 +1731,7 @@ function silenceVideo(video) {
 }
 
 function attachStream(video, name, feeder) {
-  const source = `/hls/${encodeURIComponent(name)}/index.m3u8`;
+  const source = `${ROOM_BASE}/hls/${encodeURIComponent(name)}/index.m3u8`;
   if (window.Hls && Hls.isSupported()) {
     const hls = new Hls({
       lowLatencyMode: true,
@@ -1873,7 +2064,7 @@ function addStream(stream) {
       pauseStarted = performance.now();
       peer.userPaused = true;
       video.pause();
-      fetch("/api/unwatch", {
+      fetch(roomApi("/api/unwatch"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -2003,7 +2194,7 @@ function addStream(stream) {
   poster.alt = "";
   poster.draggable = false;
   const posterStamp = catalog.get(stream.name)?.thumbAt || 0;
-  if (posterStamp) poster.src = `/api/thumb/${encodeURIComponent(stream.name)}?t=${posterStamp}`;
+  if (posterStamp) poster.src = `${ROOM_BASE}/api/thumb/${encodeURIComponent(stream.name)}?t=${posterStamp}`;
   poster.addEventListener("load", () => poster.classList.remove("is-empty"));
   poster.addEventListener("error", () => poster.classList.add("is-empty"));
   const peer = {
@@ -2022,7 +2213,7 @@ function addStream(stream) {
         pauseStarted = performance.now();
         peer.userPaused = true;
         video.pause();
-        fetch("/api/unwatch", {
+        fetch(roomApi("/api/unwatch"), {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
@@ -2136,7 +2327,7 @@ function removeStream(name) {
   peer.stop();
   peer.el.remove();
   peers.delete(name);
-  fetch("/api/unwatch", {
+  fetch(roomApi("/api/unwatch"), {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -2217,7 +2408,7 @@ function noteProgress(peer) {
 
 async function refresh() {
   try {
-    const data = await api("/api/streams");
+    const data = await api(roomApi("/api/streams"));
     const known = new Set(catalog.keys());
     const stopped = new Set(data.stopped || []);
     const switching = new Set(data.switching || []);
@@ -2273,7 +2464,7 @@ async function refresh() {
       const posterStamp = Number(phase.entry.thumbAt) || 0;
       if (peer?.poster && posterStamp && peer.posterStamp !== posterStamp) {
         peer.posterStamp = posterStamp;
-        peer.poster.src = `/api/thumb/${encodeURIComponent(name)}?t=${posterStamp}`;
+        peer.poster.src = `${ROOM_BASE}/api/thumb/${encodeURIComponent(name)}?t=${posterStamp}`;
       }
       if (phase.action === "switch") markSwitch(peer, switchingKinds[name]);
       else if (phase.action === "revive") {
@@ -2340,6 +2531,11 @@ async function refresh() {
       showPasswordGate();
       return;
     }
+    if (error.status === 403) {
+      const current = accessibleRooms.find((room) => room.id === currentRoomId) || null;
+      showNoRoom(accessibleRooms.filter((room) => room.id !== currentRoomId), current);
+      return;
+    }
     if (error.status === 401) {
       showLogin();
       return;
@@ -2351,7 +2547,7 @@ async function refresh() {
 async function changePassword(form, errorEl) {
   errorEl.textContent = "";
   const fields = new FormData(form);
-  await api("/api/password", {
+  await api(roomApi("/api/password"), {
     method: "POST",
     body: JSON.stringify({
       current: fields.get("current"),
@@ -2529,20 +2725,14 @@ loginForm.addEventListener("submit", async (event) => {
   loginError.textContent = "";
   const form = new FormData(loginForm);
   try {
-    const data = await api("/api/login", {
+    await api("/api/login", {
       method: "POST",
       body: JSON.stringify({
         user: form.get("user"),
         password: form.get("password"),
       }),
     });
-    if (data.mustChange) {
-      applyViewer({ user: data.user, role: data.role });
-      showPasswordGate();
-    } else {
-      applyViewer({ user: data.user, role: data.role });
-      await enterApp();
-    }
+    await boot();
   } catch (error) {
     loginError.textContent = error.message;
   }
@@ -2552,7 +2742,7 @@ passwordForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     await changePassword(passwordForm, passwordError);
-    await enterApp();
+    await boot();
   } catch (error) {
     passwordError.textContent = error.message;
   }
@@ -2854,7 +3044,7 @@ async function createPermanentInvite() {
     return;
   }
   try {
-    const data = await api("/api/guest", { method: "POST", body: JSON.stringify({ permanent: true }) });
+    const data = await api(roomApi("/api/guest"), { method: "POST", body: JSON.stringify({ permanent: true }) });
     guestTempInvite = data.temporary?.active ? data.temporary : guestTempInvite;
     guestPermInvite = data.permanent?.active ? data.permanent : null;
     guestPicking = false;
@@ -2906,7 +3096,7 @@ guestHours.addEventListener("click", async (event) => {
   if (!hours) return;
   window.clearTimeout(guestPickTimer);
   try {
-    const data = await api("/api/guest", { method: "POST", body: JSON.stringify({ hours }) });
+    const data = await api(roomApi("/api/guest"), { method: "POST", body: JSON.stringify({ hours }) });
     guestTempInvite = data.temporary?.active ? data.temporary : null;
     guestPermInvite = data.permanent?.active ? data.permanent : guestPermInvite;
     guestPicking = false;
@@ -2934,7 +3124,7 @@ guestRevokeAsk.addEventListener("click", (event) => {
 
 document.querySelector("#guest-revoke-confirm").addEventListener("click", async () => {
   guestRevokeAsk.classList.add("hidden");
-  const data = await api("/api/guest/revoke", {
+  const data = await api(roomApi("/api/guest/revoke"), {
     method: "POST",
     body: JSON.stringify({ kind: guestRevokeKind }),
   });
@@ -3201,6 +3391,243 @@ document.addEventListener("keydown", (event) => {
   closeUsers();
 }, true);
 
+// --- administração de salas ------------------------------------------------
+const roomsPop = document.querySelector("#rooms-pop");
+const roomsAdminList = document.querySelector("#rooms-admin-list");
+const roomsCreateForm = document.querySelector("#rooms-create");
+const roomsNameInput = document.querySelector("#rooms-name");
+const roomsSlugInput = document.querySelector("#rooms-slug");
+const roomsMessage = document.querySelector("#rooms-message");
+const roomsAdminMain = document.querySelector("#rooms-admin-main");
+const roomsAdminActions = document.querySelector("#rooms-admin-actions");
+const roomsMembers = document.querySelector("#rooms-members");
+const roomsMembersList = document.querySelector("#rooms-members-list");
+const roomsMembersTitle = document.querySelector("#rooms-members-title");
+let roomsAdminCache = [];
+let roomsMemberRoom = null;
+let roomsMemberDraft = new Map();
+let roomsMembersSaving = false;
+
+function sayRooms(text) {
+  if (!roomsMessage) return;
+  roomsMessage.textContent = text || "";
+  roomsMessage.classList.toggle("hidden", !text);
+}
+
+async function loadAdminRooms() {
+  const data = await api("/api/admin/rooms");
+  roomsAdminCache = Array.isArray(data.rooms) ? data.rooms : [];
+  paintAdminRooms();
+}
+
+function paintAdminRooms() {
+  if (!roomsAdminList) return;
+  roomsAdminList.replaceChildren();
+  for (const room of roomsAdminCache) {
+    const item = document.createElement("li");
+    item.className = "rooms-row";
+    const who = document.createElement("div");
+    who.className = "rooms-who";
+    const title = document.createElement("strong");
+    title.textContent = room.name;
+    const meta = document.createElement("em");
+    meta.textContent = room.principal
+      ? `Principal · / · ${room.members} membro(s)`
+      : `/${room.slug} · ${room.members} membro(s)${room.archivedAt ? " · arquivada" : ""}`;
+    who.append(title, meta);
+    const tools = document.createElement("div");
+    tools.className = "rooms-tools";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Abrir";
+    open.addEventListener("click", () => location.assign(roomPickUrl(room)));
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copiar link";
+    copy.addEventListener("click", async () => {
+      if (await copyText(new URL(room.url, location.origin).href)) sayRooms("Link copiado.");
+    });
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.textContent = "Nome";
+    rename.addEventListener("click", async () => {
+      const name = prompt("Novo nome da sala", room.name);
+      if (!name || name.trim() === room.name) return;
+      try {
+        await api("/api/admin/rooms/update", { method: "POST", body: JSON.stringify({ id: room.id, name }) });
+        await loadAdminRooms();
+        sayRooms("Nome atualizado.");
+      } catch (error) {
+        sayRooms(error.message || "Não consegui renomear.");
+      }
+    });
+    const members = document.createElement("button");
+    members.type = "button";
+    members.textContent = "Membros";
+    members.addEventListener("click", () => openRoomMembers(room));
+    tools.append(open, copy, rename, members);
+    if (!room.principal) {
+      const archive = document.createElement("button");
+      archive.type = "button";
+      archive.textContent = room.archivedAt ? "Restaurar" : "Arquivar";
+      archive.addEventListener("click", async () => {
+        if (!room.archivedAt && !confirm(`Arquivar a sala ${room.name}? As lives dela caem e os convites são revogados.`)) return;
+        try {
+          await api(room.archivedAt ? "/api/admin/rooms/restore" : "/api/admin/rooms/archive", {
+            method: "POST",
+            body: JSON.stringify({ id: room.id }),
+          });
+          await loadAdminRooms();
+          sayRooms(room.archivedAt ? "Sala restaurada." : "Sala arquivada.");
+        } catch (error) {
+          sayRooms(error.message || "Não consegui alterar a sala.");
+        }
+      });
+      tools.append(archive);
+    }
+    item.append(who, tools);
+    roomsAdminList.append(item);
+  }
+}
+
+async function openRoomsAdmin() {
+  if (!viewerIsAdmin || !roomsPop) return;
+  closeUsers();
+  closeRoomsSwitch();
+  roomsPop.classList.remove("hidden");
+  roomsAdminMain?.classList.remove("hidden");
+  roomsMembers?.classList.add("hidden");
+  roomsAdminActions?.classList.remove("hidden");
+  roomsMemberRoom = null;
+  sayRooms("");
+  roomsCreateForm?.reset();
+  try {
+    await loadAdminRooms();
+  } catch (error) {
+    sayRooms(error.message || "Não consegui carregar as salas.");
+  }
+}
+
+function closeRoomsAdmin() {
+  roomsPop?.classList.add("hidden");
+  roomsAdminMain?.classList.remove("hidden");
+  roomsMembers?.classList.add("hidden");
+  roomsAdminActions?.classList.remove("hidden");
+  roomsMemberRoom = null;
+  sayRooms("");
+}
+
+async function openRoomMembers(room) {
+  roomsMemberRoom = room;
+  roomsMembersSaving = false;
+  try {
+    await loadUsers();
+  } catch (error) {
+    sayRooms(error.message || "Não consegui carregar as contas.");
+    return;
+  }
+  roomsMemberDraft = new Map();
+  for (const user of usersCache) {
+    roomsMemberDraft.set(user.user, new Set(Array.isArray(user.rooms) ? user.rooms : []));
+  }
+  roomsMembersList.replaceChildren();
+  for (const user of sortUsers(usersCache)) {
+    const item = document.createElement("li");
+    item.className = "rooms-member";
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = roomsMemberDraft.get(user.user)?.has(room.id) || false;
+    box.addEventListener("change", () => {
+      const set = roomsMemberDraft.get(user.user) || new Set();
+      if (box.checked) set.add(room.id);
+      else set.delete(room.id);
+      roomsMemberDraft.set(user.user, set);
+    });
+    const text = document.createElement("span");
+    text.textContent = `${user.user} · ${roleLabel(user.role)}`;
+    label.append(box, text);
+    item.append(label);
+    roomsMembersList.append(item);
+  }
+  if (roomsMembersTitle) roomsMembersTitle.textContent = `Membros · ${room.name}`;
+  roomsAdminMain?.classList.add("hidden");
+  roomsAdminActions?.classList.add("hidden");
+  roomsMembers?.classList.remove("hidden");
+  sayRooms("");
+}
+
+async function saveRoomMembers() {
+  if (!roomsMemberRoom || roomsMembersSaving) return;
+  roomsMembersSaving = true;
+  try {
+    for (const [user, set] of roomsMemberDraft) {
+      const before = usersCache.find((row) => row.user === user);
+      const oldRooms = Array.isArray(before?.rooms) ? before.rooms : [];
+      const next = [...set];
+      if (oldRooms.length === next.length && oldRooms.every((id) => set.has(id))) continue;
+      await api("/api/admin/users/rooms", {
+        method: "POST",
+        body: JSON.stringify({ user, rooms: next }),
+      });
+    }
+    await loadAdminRooms();
+    sayRooms("Membros salvos.");
+    roomsMembers?.classList.add("hidden");
+    roomsAdminMain?.classList.remove("hidden");
+    roomsAdminActions?.classList.remove("hidden");
+    roomsMemberRoom = null;
+  } catch (error) {
+    sayRooms(error.message || "Não consegui salvar os membros.");
+  } finally {
+    roomsMembersSaving = false;
+  }
+}
+
+roomsCreateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = roomsNameInput?.value?.trim() || "";
+  const slug = roomsSlugInput?.value?.trim().toLowerCase() || "";
+  if (!name || !slug) {
+    sayRooms("Preencha o nome e o slug.");
+    return;
+  }
+  try {
+    await api("/api/admin/rooms", { method: "POST", body: JSON.stringify({ name, slug }) });
+    roomsCreateForm.reset();
+    await loadAdminRooms();
+    sayRooms("Sala criada.");
+  } catch (error) {
+    sayRooms(error.message || "Não consegui criar a sala.");
+  }
+});
+
+document.querySelector("#m-set-rooms")?.addEventListener("click", openRoomsSwitch);
+document.querySelector("#m-set-rooms-admin")?.addEventListener("click", openRoomsAdmin);
+document.querySelector("#room-picker-logout")?.addEventListener("click", () => logoutButton.click());
+document.querySelector("#no-room-logout")?.addEventListener("click", () => logoutButton.click());
+document.querySelector("#rooms-switch-close")?.addEventListener("click", closeRoomsSwitch);
+document.querySelector("#rooms-close")?.addEventListener("click", closeRoomsAdmin);
+document.querySelector("#rooms-members-back")?.addEventListener("click", () => {
+  roomsMembers?.classList.add("hidden");
+  roomsAdminMain?.classList.remove("hidden");
+  roomsAdminActions?.classList.remove("hidden");
+  roomsMemberRoom = null;
+  sayRooms("");
+});
+document.querySelector("#rooms-members-save")?.addEventListener("click", saveRoomMembers);
+roomsPop?.addEventListener("click", (event) => {
+  if (event.target === roomsPop) closeRoomsAdmin();
+});
+roomsSwitchPop?.addEventListener("click", (event) => {
+  if (event.target === roomsSwitchPop) closeRoomsSwitch();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (roomsSwitchPop && !roomsSwitchPop.classList.contains("hidden")) closeRoomsSwitch();
+  if (roomsPop && !roomsPop.classList.contains("hidden")) closeRoomsAdmin();
+}, true);
+
 nickForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   const nick = cleanNick(nickInput?.value || "");
@@ -3234,20 +3661,4 @@ window.addEventListener("pagehide", () => {
   clearGuestHold();
 });
 
-api("/api/me")
-  .then((me) => {
-    applyViewer(me);
-    if (me.mustChange) {
-      showPasswordGate();
-      return;
-    }
-    if (viewerRole === "guest" && Number(me.exp) > Date.now()) {
-      if (viewerGuestKind === "permanent") guestPermInvite = { exp: me.exp };
-      else guestTempInvite = { exp: me.exp };
-    }
-    return enterApp();
-  })
-  .catch((error) => {
-    if (error.guestEnded) showGuestGone(error.guestEnd);
-    else showLogin();
-  });
+void boot();

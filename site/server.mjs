@@ -21,11 +21,34 @@ import {
   publishAllowed as userCanPublish,
   redeemFirstAccess,
   resetUserPassword,
+  sanitizeRoomIds,
   saveUsers,
   setUserPassword,
+  setUserRooms,
+  userInRoom,
   userStamp,
   verifyUserLogin,
 } from "./users.mjs";
+import {
+  PRINCIPAL_ID,
+  PRINCIPAL_SLUG,
+  activeRooms,
+  cleanRoomName,
+  encodeStreamPath,
+  findActiveRoomById,
+  findActiveRoomBySlug,
+  findRoomById,
+  findRoomBySlug,
+  loadRooms,
+  normalizeSlug,
+  publicRoom,
+  roomUrl,
+  safeStreamPath,
+  saveRooms,
+  splitStreamPath,
+  streamPath,
+  validRoomSlug,
+} from "./rooms.mjs";
 import { countViewers, dropViewer, listRoster, touchRoster, touchViewer, SAD_GIFS } from "./public/theater.mjs";
 import { cleanNick } from "./public/nick-tag.mjs";
 import { renderFirstAccessPage } from "./public/first-access.mjs";
@@ -36,9 +59,12 @@ import {
   createGuest,
   createPermanentGuest,
   detectGuestKind,
+  ensureRoomInvites,
   findGuestInvite,
   guestEndMessage,
   normalizeGuestStore,
+  roomInvites,
+  syncPrincipalAliases,
   PERMANENT_SESSION_MS,
 } from "./public/guest-link.mjs";
 
@@ -66,6 +92,7 @@ const GUARD = {
 const DATA_DIR = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
 const PASSWORD_FILE = path.join(DATA_DIR, "password.json");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
+const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
 const ADMIN_FILE = path.join(DATA_DIR, "admin-inicial.txt");
 const GUEST_FILE = path.join(DATA_DIR, "guest.json");
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
@@ -82,6 +109,7 @@ const shareByStream = new Map();
 // users.json é lido em quase todo pedido (sessão, publish, admin). Igual ao guest.json:
 // guarda o último conteúdo e só relê quando o arquivo muda.
 let usersCache = { key: "", store: null };
+let roomsCache = { key: "", store: null };
 
 function adminName() {
   return VIEWER_USER || "spartan";
@@ -128,6 +156,35 @@ function writeUsersStore(store) {
 export function reloadUsers() {
   usersCache = { key: "", store: null };
   return readUsersStore();
+}
+
+function roomsFileKey() {
+  try {
+    const stat = fs.statSync(ROOMS_FILE);
+    return stat.mtimeMs + ":" + stat.size;
+  } catch {
+    return "";
+  }
+}
+
+function readRoomsStore() {
+  const key = roomsFileKey();
+  if (key && roomsCache.key === key && roomsCache.store) return roomsCache.store;
+  const loaded = loadRooms(ROOMS_FILE);
+  if (loaded.created) console.warn("rooms.json criado com a sala principal.");
+  roomsCache = { key: roomsFileKey(), store: loaded.store };
+  return loaded.store;
+}
+
+function writeRoomsStore(store) {
+  saveRooms(ROOMS_FILE, store);
+  roomsCache = { key: roomsFileKey(), store };
+  return store;
+}
+
+export function reloadRooms() {
+  roomsCache = { key: "", store: null };
+  return readRoomsStore();
 }
 
 function sessionUser(name) {
@@ -186,13 +243,22 @@ function loadGuestStore(now = Date.now()) {
 function saveGuestStore(store) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const temp = `${GUEST_FILE}.tmp`;
-  const clean = {
-    temporary: store?.temporary || null,
-    permanent: store?.permanent || null,
-  };
+  const clean = { version: 2, rooms: {} };
+  for (const [roomId, invites] of Object.entries(store?.rooms || {})) {
+    if (!/^[a-z0-9_-]{1,32}$/.test(roomId)) continue;
+    const temporary = invites?.temporary || null;
+    const permanent = invites?.permanent || null;
+    if (!temporary && !permanent) continue;
+    clean.rooms[roomId] = { temporary, permanent };
+  }
   fs.writeFileSync(temp, JSON.stringify(clean), { mode: 0o600 });
   fs.renameSync(temp, GUEST_FILE);
+  try { fs.chmodSync(GUEST_FILE, 0o600); } catch { /* volume sem POSIX */ }
   guestFileCache = { key: "", raw: clean };
+  store.version = 2;
+  store.rooms = clean.rooms;
+  syncPrincipalAliases(store);
+  return store;
 }
 
 function accessIdFromKind(kind) {
@@ -217,6 +283,7 @@ function openSession(req, now = Date.now()) {
         ...data,
         kind: found.kind,
         accessId: found.accessId,
+        roomId: found.roomId,
         exp: found.kind === "permanent" ? (found.invite.exp || data.exp) : data.exp,
       },
       guestEnded: false,
@@ -272,10 +339,11 @@ function guestPermPayload(invite) {
   return { active: true, kind: "permanent", path: `/v/${invite.id}` };
 }
 
-function guestBarPayload(store) {
+function guestBarPayload(store, roomId = PRINCIPAL_ID) {
+  const invites = roomInvites(store, roomId);
   return {
-    temporary: guestTempPayload(store?.temporary || null),
-    permanent: guestPermPayload(store?.permanent || null),
+    temporary: guestTempPayload(invites.temporary),
+    permanent: guestPermPayload(invites.permanent),
   };
 }
 
@@ -326,7 +394,7 @@ function pickShareFlag(body, keys) {
 }
 
 export function rememberShare(name, guestsTemp, guestsPerm) {
-  if (!safeStreamName(name)) return false;
+  if (!safeStreamPath(name)) return false;
   shareByStream.set(name, {
     guestsTemp: asFlag(guestsTemp),
     guestsPerm: asFlag(guestsPerm),
@@ -344,15 +412,62 @@ export function publishTargetOk(user, path) {
   return Boolean(account) && target === account;
 }
 
-function publisherAllowed(body, name = "") {
+function roomAllows(session, room, now = Date.now()) {
+  if (!session || !room || room.archivedAt) return false;
+  if (session.role !== "guest") {
+    const account = sessionUser(session.u);
+    return Boolean(account && (account.role === ROLE_ADMIN || userInRoom(account, room.id)));
+  }
+  return Boolean(detectGuestKind(loadGuestStore(now), session.gid, now, room.id));
+}
+
+function roomsForSession(session, store, now = Date.now()) {
+  if (!session) return [];
+  if (session.role === "guest") {
+    const found = detectGuestKind(loadGuestStore(now), session.gid, now);
+    const room = found ? findActiveRoomById(store, found.roomId) : null;
+    return room ? [publicRoom(room)] : [];
+  }
+  const account = sessionUser(session.u);
+  if (!account) return [];
+  return activeRooms(store)
+    .filter((room) => account.role === ROLE_ADMIN || userInRoom(account, room.id))
+    .sort((a, b) => {
+      if (a.id === PRINCIPAL_ID) return -1;
+      if (b.id === PRINCIPAL_ID) return 1;
+      return a.name.localeCompare(b.name, "pt-BR");
+    })
+    .map(publicRoom);
+}
+
+function resolveRoomInput(raw, store, fallbackPrincipal = true) {
+  const text = normalizeSlug(raw);
+  if (!text) return fallbackPrincipal ? findRoomById(store, PRINCIPAL_ID) : null;
+  return findActiveRoomById(store, text) || findActiveRoomBySlug(store, text);
+}
+
+function publisherContext(body, name = "") {
   const user = String(body.user || "");
   const password = String(body.password || "");
-  if (!publishTargetOk(user, name)) return false;
+  if (!publishTargetOk(user, name) || !safeStreamName(name)) return null;
+  const roomsStore = readRoomsStore();
+  const room = resolveRoomInput(body.room, roomsStore);
+  if (!room) return null;
   try {
-    return userCanPublish(readUsersStore(), normalizeUserName(user), password);
+    const users = readUsersStore();
+    const account = findUser(users, normalizeUserName(user));
+    if (!account || !userCanPublish(users, account.user, password)) return null;
+    if (account.role !== ROLE_ADMIN && !userInRoom(account, room.id)) return null;
+    return { account, room, nick: normalizeUserName(user), fullPath: streamPath(room, name) };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function requireRoom(session, room, res) {
+  if (roomAllows(session, room)) return true;
+  sendJson(res, 403, { error: "sem acesso a esta sala" });
+  return false;
 }
 
 const STATIC = {
@@ -747,11 +862,23 @@ async function handleLogin(req, res) {
 
   writeUsersStore(store);
   fails.delete(ip);
+  const roomsStore = readRoomsStore();
+  const sessionLike = { u: attempt.user.user, role: attempt.user.role };
+  const rooms = roomsForSession(sessionLike, roomsStore);
+  const explicitRoom = body.room ? resolveRoomInput(body.room, roomsStore, false) : null;
+  const roomAllowed = body.room ? Boolean(explicitRoom && roomAllows(sessionLike, explicitRoom)) : true;
+  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
     user: attempt.user.user,
     role: attempt.user.role,
     mustChange: Boolean(attempt.user.mustChange),
+    rooms,
+    roomAllowed,
+    roomName: explicitRoom?.name || "",
+    rtmpsHost,
+    rtmpsPort,
   }, {
     "set-cookie": cookieHeader(
       signSession(attempt.user.user, Date.now(), { role: attempt.user.role, pv: userStamp(attempt.user) }),
@@ -778,13 +905,24 @@ async function fetchStreams() {
   }
   const data = await response.json();
   const items = Array.isArray(data.items) ? data.items : [];
+  const roomsStore = readRoomsStore();
   return items
-    .filter((item) => item && item.ready && safeStreamName(item.name))
-    .map((item) => ({ name: item.name, readyTime: item.readyTime || null }))
+    .filter((item) => item && item.ready)
+    .map((item) => {
+      const parsed = splitStreamPath(item.name, roomsStore);
+      if (!parsed) return null;
+      return {
+        name: parsed.nick,
+        fullPath: parsed.fullPath,
+        roomId: parsed.room.id,
+        readyTime: item.readyTime || null,
+      };
+    })
+    .filter(Boolean)
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
-async function listStreams() {
+async function listAllStreams() {
   const now = Date.now();
   if (streamsCache.list && now - streamsCache.at < STREAMS_CACHE_MS) return streamsCache.list;
   if (streamsInflight) return streamsInflight;
@@ -799,8 +937,13 @@ async function listStreams() {
   return streamsInflight;
 }
 
-async function proxyHls(req, res, name, rest, search) {
-  const target = `${MTX_HLS_URL}/${encodeURIComponent(name)}/${rest}${search}`;
+async function listStreams(room) {
+  const all = await listAllStreams();
+  return all.filter((stream) => stream.roomId === room.id);
+}
+
+async function proxyHls(req, res, fullPath, rest, search) {
+  const target = `${MTX_HLS_URL}/${encodeStreamPath(fullPath)}/${rest}${search}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
   // Fica no res (um por requisição), não no socket: o keep-alive reusa o socket e
@@ -847,7 +990,7 @@ async function proxyHls(req, res, name, rest, search) {
 
 function currentStopped(streams) {
   const now = Date.now();
-  const readyAt = new Map((streams || []).map((stream) => [stream.name, Date.parse(stream.readyTime || "")]));
+  const readyAt = new Map((streams || []).map((stream) => [stream.fullPath, Date.parse(stream.readyTime || "")]));
   const names = [];
   for (const [name, mark] of stoppedUntil) {
     const until = typeof mark === "number" ? mark : mark.until;
@@ -864,7 +1007,7 @@ function currentStopped(streams) {
 
 async function kickPath(name) {
   try {
-    await fetch(`${MTX_API_URL}/v3/paths/kick/${encodeURIComponent(name)}`, {
+    await fetch(`${MTX_API_URL}/v3/paths/kick/${encodeStreamPath(name)}`, {
       method: "POST",
       headers: { authorization: mtxAuthorization() },
       signal: AbortSignal.timeout(3000),
@@ -875,9 +1018,10 @@ async function kickPath(name) {
 }
 
 export function thumbFile(name, root = THUMB_DIR) {
-  if (!safeStreamName(name)) return null;
+  if (!safeStreamPath(name)) return null;
   const base = path.resolve(root);
-  const filePath = path.resolve(base, `${name}.jpg`);
+  const pieces = String(name).split("/");
+  const filePath = path.resolve(base, ...pieces) + ".jpg";
   const relative = path.relative(base, filePath);
   if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
   return filePath;
@@ -914,26 +1058,43 @@ function saveThumb(name, bytes) {
 
 function sweepThumbs(liveNames, switchingNames, now = Date.now()) {
   const keep = new Set([...(liveNames || []), ...(switchingNames || [])]);
-  let files = [];
+  let entries = [];
   try {
-    files = fs.readdirSync(THUMB_DIR);
+    entries = fs.readdirSync(THUMB_DIR, { withFileTypes: true });
   } catch {
     return;
   }
-  for (const file of files) {
-    if (!file.endsWith(".jpg")) continue;
-    const name = file.slice(0, -4);
-    if (!safeStreamName(name)) {
-      fs.rmSync(path.join(THUMB_DIR, file), { force: true });
+  const consider = (fullName) => {
+    if (!safeStreamPath(fullName)) {
+      const filePath = path.join(THUMB_DIR, ...fullName.split("/"));
+      fs.rmSync(filePath, { force: true });
+      return;
+    }
+    if (keep.has(fullName)) {
+      thumbMiss.delete(fullName);
+      return;
+    }
+    const since = thumbMiss.get(fullName) || now;
+    if (!thumbMiss.has(fullName)) thumbMiss.set(fullName, since);
+    if (now - since >= 90_000) deleteThumb(fullName);
+  };
+  for (const entry of entries) {
+    if (entry.isFile()) {
+      if (!entry.name.endsWith(".jpg")) continue;
+      consider(entry.name.slice(0, -4));
       continue;
     }
-    if (keep.has(name)) {
-      thumbMiss.delete(name);
+    if (!entry.isDirectory()) continue;
+    let inner = [];
+    try {
+      inner = fs.readdirSync(path.join(THUMB_DIR, entry.name), { withFileTypes: true });
+    } catch {
       continue;
     }
-    const since = thumbMiss.get(name) || now;
-    if (!thumbMiss.has(name)) thumbMiss.set(name, since);
-    if (now - since >= 90_000) deleteThumb(name);
+    for (const file of inner) {
+      if (!file.isFile() || !file.name.endsWith(".jpg")) continue;
+      consider(`${entry.name}/${file.name.slice(0, -4)}`);
+    }
   }
 }
 
@@ -965,18 +1126,20 @@ async function handleThumb(req, res) {
   const user = String(req.headers["x-spartan-user"] || "");
   const password = String(req.headers["x-spartan-password"] || "");
   const name = String(req.headers["x-spartan-name"] || "");
-  if (!publisherAllowed({ user, password }, name) || !safeStreamName(name)) {
+  const room = String(req.headers["x-spartan-room"] || "");
+  const ctx = publisherContext({ user, password, room }, name);
+  if (!ctx) {
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
-  const mark = stoppedUntil.get(name);
+  const mark = stoppedUntil.get(ctx.fullPath);
   const until = typeof mark === "number" ? mark : mark?.until;
   if (until && until > Date.now()) {
     sendJson(res, 409, { error: "live encerrada" });
     return;
   }
   const bytes = await readBytes(req, THUMB_MAX);
-  if (!saveThumb(name, bytes)) {
+  if (!saveThumb(ctx.fullPath, bytes)) {
     sendJson(res, 400, { error: "imagem invalida" });
     return;
   }
@@ -986,19 +1149,20 @@ async function handleThumb(req, res) {
 async function handleStop(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  if (!publisherAllowed(body, name) || !safeStreamName(name)) {
+  const ctx = publisherContext(body, name);
+  if (!ctx) {
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
   const at = Date.now();
-  stoppedUntil.set(name, { at, until: at + 2 * 60 * 1000 });
-  deleteThumb(name);
-  await kickPath(name);
+  stoppedUntil.set(ctx.fullPath, { at, until: at + 2 * 60 * 1000 });
+  deleteThumb(ctx.fullPath);
+  await kickPath(ctx.fullPath);
   sendJson(res, 200, { ok: true });
 }
 
 export function collectSwitching(marks, streams, now = Date.now()) {
-  const readyAt = new Map((streams || []).map((stream) => [stream.name, Date.parse(stream.readyTime || "")]));
+  const readyAt = new Map((streams || []).map((stream) => [stream.fullPath || stream.name, Date.parse(stream.readyTime || "")]));
   const names = [];
   for (const [name, mark] of marks) {
     const ready = readyAt.get(name);
@@ -1023,25 +1187,27 @@ export function collectSwitchKinds(marks) {
 async function handleSwitch(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  if (!publisherAllowed(body, name) || !safeStreamName(name)) {
+  const ctx = publisherContext(body, name);
+  if (!ctx) {
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
   const at = Date.now();
   const kind = body.kind === "quality" ? "quality" : "screen";
-  switchingUntil.set(name, { at, until: at + 20000, kind });
+  switchingUntil.set(ctx.fullPath, { at, until: at + 20000, kind });
   sendJson(res, 200, { ok: true });
 }
 
 async function handleClaim(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  if (!publisherAllowed(body, name) || !safeStreamName(name)) {
+  const ctx = publisherContext(body, name);
+  if (!ctx) {
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
-  stoppedUntil.delete(name);
-  await kickPath(name);
+  stoppedUntil.delete(ctx.fullPath);
+  await kickPath(ctx.fullPath);
   sendJson(res, 200, { ok: true });
 }
 
@@ -1224,13 +1390,249 @@ async function handleAdminUsers(req, res, pathname) {
     return;
   }
 
-  const made = createUser(store, name);
+  if (pathname === "/api/admin/users/rooms") {
+    if (!Array.isArray(body.rooms)) {
+      sendJson(res, 400, { error: "Lista de salas inválida." });
+      return;
+    }
+    const roomsStore = readRoomsStore();
+    const wanted = sanitizeRoomIds(body.rooms);
+    // Salas arquivadas continuam válidas na membership (ficam dormentes até restaurar).
+    if (wanted.some((id) => !findRoomById(roomsStore, id))) {
+      sendJson(res, 400, { error: "Sala inválida." });
+      return;
+    }
+    const changed = setUserRooms(store, name, wanted);
+    if (changed.error) {
+      sendJson(res, changed.status || 400, { error: changed.error });
+      return;
+    }
+    writeUsersStore(store);
+    sendJson(res, 200, { ok: true, user: publicUser(changed.user) });
+    return;
+  }
+
+  const roomsWanted = body.rooms === undefined ? [PRINCIPAL_ID] : sanitizeRoomIds(body.rooms);
+  if (body.rooms !== undefined && !Array.isArray(body.rooms)) {
+    sendJson(res, 400, { error: "Lista de salas inválida." });
+    return;
+  }
+  const roomsStore = readRoomsStore();
+  if (roomsWanted.some((id) => {
+    const room = findRoomById(roomsStore, id);
+    return !room || Boolean(room.archivedAt);
+  })) {
+    sendJson(res, 400, { error: "Sala inválida ou arquivada." });
+    return;
+  }
+  const made = createUser(store, name, { rooms: roomsWanted });
   if (made.error) {
     sendJson(res, made.status || 400, { error: made.error });
     return;
   }
   writeUsersStore(store);
   sendJson(res, 200, { ok: true, path: firstAccessPath(made.token), user: publicUser(made.user) });
+}
+
+function roomAdminView(room, users, guestStore) {
+  const invites = roomInvites(guestStore, room.id);
+  return {
+    ...publicRoom(room),
+    createdAt: Number(room.createdAt) || 0,
+    archivedAt: Number(room.archivedAt) || 0,
+    principal: room.id === PRINCIPAL_ID,
+    members: users.filter((user) => sanitizeRoomIds(user.rooms).includes(room.id)).length,
+    guests: {
+      temporary: Boolean(invites.temporary),
+      permanent: Boolean(invites.permanent),
+    },
+  };
+}
+
+async function handleAdminRooms(req, res, pathname) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  const store = readRoomsStore();
+
+  if (req.method === "GET") {
+    const users = readUsersStore().users;
+    const guests = loadGuestStore();
+    sendJson(res, 200, {
+      rooms: store.rooms.map((room) => roomAdminView(room, users, guests)),
+    });
+    return;
+  }
+
+  const body = await readJson(req);
+
+  if (pathname === "/api/admin/rooms") {
+    const slug = normalizeSlug(body.slug);
+    if (!validRoomSlug(slug)) {
+      sendJson(res, 400, { error: "Slug inválido ou reservado." });
+      return;
+    }
+    if (findRoomById(store, slug) || findRoomBySlug(store, slug)) {
+      sendJson(res, 409, { error: "Já existe uma sala com esse slug." });
+      return;
+    }
+    const room = {
+      id: slug,
+      slug,
+      name: cleanRoomName(body.name, slug),
+      createdAt: Date.now(),
+      archivedAt: 0,
+    };
+    store.rooms.push(room);
+    writeRoomsStore(store);
+    sendJson(res, 200, { ok: true, room: roomAdminView(room, readUsersStore().users, loadGuestStore()) });
+    return;
+  }
+
+  const room = findRoomById(store, normalizeSlug(body.id));
+  if (!room) {
+    sendJson(res, 404, { error: "Sala não encontrada." });
+    return;
+  }
+
+  if (pathname === "/api/admin/rooms/update") {
+    room.name = cleanRoomName(body.name, room.slug || room.id);
+    writeRoomsStore(store);
+    sendJson(res, 200, { ok: true, room: roomAdminView(room, readUsersStore().users, loadGuestStore()) });
+    return;
+  }
+
+  if (pathname === "/api/admin/rooms/archive") {
+    if (room.id === PRINCIPAL_ID) {
+      sendJson(res, 400, { error: "A sala principal não pode ser arquivada." });
+      return;
+    }
+    if (room.archivedAt) {
+      sendJson(res, 409, { error: "Essa sala já está arquivada." });
+      return;
+    }
+    // Captura as lives antes de marcar a sala como arquivada; depois disso o
+    // parser de caminho não reconhece mais o prefixo dela.
+    let livePaths = [];
+    try {
+      livePaths = (await listAllStreams())
+        .filter((stream) => stream.roomId === room.id)
+        .map((stream) => stream.fullPath);
+    } catch { /* motor fora: só limpa o estado local */ }
+    room.archivedAt = Date.now();
+    writeRoomsStore(store);
+
+    const guestStore = loadGuestStore();
+    const book = ensureRoomInvites(guestStore, room.id);
+    book.temporary = null;
+    book.permanent = null;
+    saveGuestStore(guestStore);
+
+    const prefix = `${room.id}/`;
+    for (const fullPath of livePaths) {
+      deleteThumb(fullPath);
+      await kickPath(fullPath);
+    }
+    for (const map of [stoppedUntil, switchingUntil, viewersByStream, guestsByStream, permanentGuestsByStream, rosterByStream, shareByStream]) {
+      for (const key of [...map.keys()]) {
+        if (key === room.id || key.startsWith(prefix)) map.delete(key);
+      }
+    }
+    for (const key of [...thumbMiss.keys()]) {
+      if (key === room.id || key.startsWith(prefix)) thumbMiss.delete(key);
+    }
+    try { fs.rmSync(path.join(THUMB_DIR, room.id), { recursive: true, force: true }); } catch { /* sem pasta */ }
+    sendJson(res, 200, { ok: true, room: roomAdminView(room, readUsersStore().users, loadGuestStore()) });
+    return;
+  }
+
+  if (pathname === "/api/admin/rooms/restore") {
+    if (!room.archivedAt) {
+      sendJson(res, 409, { error: "Essa sala já está ativa." });
+      return;
+    }
+    room.archivedAt = 0;
+    writeRoomsStore(store);
+    sendJson(res, 200, { ok: true, room: roomAdminView(room, readUsersStore().users, loadGuestStore()) });
+    return;
+  }
+
+  sendJson(res, 404, { error: "nao encontrado" });
+}
+
+// --- token curto de publicação (evita a senha no comando do ffmpeg) --------
+
+const PUBLISH_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+function signPublishToken(user, room, now = Date.now()) {
+  const payload = {
+    u: user.user,
+    pv: userStamp(user),
+    rid: room.id,
+    exp: now + PUBLISH_TOKEN_TTL_MS,
+    scope: "publish",
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(`p1.${body}`).digest("base64url");
+  return { token: `p1.${body}.${sig}`, exp: payload.exp };
+}
+
+function verifyPublishToken(raw, now = Date.now()) {
+  const text = String(raw || "");
+  const parts = text.split(".");
+  if (parts.length !== 3 || parts[0] !== "p1") return null;
+  const expected = crypto.createHmac("sha256", SESSION_SECRET).update(`p1.${parts[1]}`).digest();
+  const given = Buffer.from(parts[2], "base64url");
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!payload || payload.scope !== "publish" || !payload.u || !payload.rid) return null;
+  if (Number(payload.exp) <= now) return null;
+  const user = findUser(readUsersStore(), String(payload.u));
+  if (!user || userStamp(user) !== payload.pv) return null;
+  const room = findActiveRoomById(readRoomsStore(), String(payload.rid));
+  if (!room) return null;
+  if (user.role !== ROLE_ADMIN && !userInRoom(user, room.id)) return null;
+  return { user, room };
+}
+
+async function handlePublishToken(req, res) {
+  const ip = clientIp(req);
+  pruneFails();
+  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
+  state.at = Date.now();
+  if (Date.now() < state.until) {
+    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
+    return;
+  }
+  const body = await readJson(req);
+  const name = normalizeUserName(body.user);
+  const ctx = publisherContext(body, name);
+  if (!ctx) {
+    state.count += 1;
+    if (state.count >= 8) {
+      state.until = Date.now() + 5 * 60 * 1000;
+      state.count = 0;
+    }
+    fails.set(ip, state);
+    sendJson(res, 401, { error: "nao autorizado" });
+    return;
+  }
+  fails.delete(ip);
+  const made = signPublishToken(ctx.account, ctx.room);
+  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
+  sendJson(res, 200, {
+    ok: true,
+    token: made.token,
+    exp: made.exp,
+    room: publicRoom(ctx.room),
+    rtmpsHost,
+    rtmpsPort,
+  });
 }
 
 // --- autorização do motor (authMethod: http) -------------------------------
@@ -1268,12 +1670,30 @@ async function handleMtxAuth(req, res, url) {
   let allowed = false;
 
   if (action === "publish") {
-    // Mesma conta e mesma senha do site. Conta sem senha (link não usado) não publica.
-    // O caminho publicado tem que ser o nome da conta (Opção 1): o motor manda o path
-    // no corpo do pedido, então dá para conferir aqui antes de liberar o ffmpeg.
+    // Primeiro tenta o token curto (novo .exe); se não for, cai na senha do
+    // .exe antigo. O caminho <sala>/<apelido> manda na conta e na sala.
     try {
-      allowed = publishTargetOk(user, body.path)
-        && userCanPublish(readUsersStore(), normalizeUserName(user), password);
+      const parsed = splitStreamPath(body.path, readRoomsStore());
+      if (parsed) {
+        const token = verifyPublishToken(password);
+        if (token) {
+          allowed = Boolean(
+            normalizeUserName(user) === token.user.user
+            && token.room.id === parsed.room.id
+            && publishTargetOk(user, parsed.nick)
+            && (token.user.role === ROLE_ADMIN || userInRoom(token.user, parsed.room.id)),
+          );
+        } else {
+          const users = readUsersStore();
+          const account = findUser(users, normalizeUserName(user));
+          allowed = Boolean(
+            account
+            && publishTargetOk(user, parsed.nick)
+            && (account.role === ROLE_ADMIN || userInRoom(account, parsed.room.id))
+            && userCanPublish(users, account.user, password),
+          );
+        }
+      }
     } catch {
       allowed = false;
     }
@@ -1365,6 +1785,11 @@ async function handle(req, res) {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/api/publisher/publish-token") {
+    await handlePublishToken(req, res);
+    return;
+  }
+
   if (pathname === "/api/first-access") {
     if (req.method === "GET") {
       await handleFirstAccessInfo(req, res, url);
@@ -1376,8 +1801,23 @@ async function handle(req, res) {
     }
   }
 
-  if (pathname === "/api/admin/users" || pathname === "/api/admin/users/reset" || pathname === "/api/admin/users/delete") {
+  if (
+    pathname === "/api/admin/users"
+    || pathname === "/api/admin/users/reset"
+    || pathname === "/api/admin/users/delete"
+    || pathname === "/api/admin/users/rooms"
+  ) {
     await handleAdminUsers(req, res, pathname);
+    return;
+  }
+
+  if (
+    pathname === "/api/admin/rooms"
+    || pathname === "/api/admin/rooms/update"
+    || pathname === "/api/admin/rooms/archive"
+    || pathname === "/api/admin/rooms/restore"
+  ) {
+    await handleAdminRooms(req, res, pathname);
     return;
   }
 
@@ -1410,16 +1850,17 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/viewers") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    if (!publisherAllowed(body, name) || !safeStreamName(name)) {
+    const ctx = publisherContext(body, name);
+    if (!ctx) {
       sendJson(res, 401, { error: "nao autorizado" });
       return;
     }
     sendJson(res, 200, {
       ok: true,
-      viewers: countViewers(viewersByStream, name),
-      guests: countViewers(guestsByStream, name),
-      permanent: countViewers(permanentGuestsByStream, name),
-      people: listRoster(rosterByStream, name),
+      viewers: countViewers(viewersByStream, ctx.fullPath),
+      guests: countViewers(guestsByStream, ctx.fullPath),
+      permanent: countViewers(permanentGuestsByStream, ctx.fullPath),
+      people: listRoster(rosterByStream, ctx.fullPath),
     });
     return;
   }
@@ -1427,15 +1868,16 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/share") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    if (!publisherAllowed(body, name) || !safeStreamName(name)) {
+    const ctx = publisherContext(body, name);
+    if (!ctx) {
       sendJson(res, 401, { error: "nao autorizado" });
       return;
     }
     // accessId 2 = temporário; accessId 3 = permanente
     const allowTemp = pickShareFlag(body, ["allowTemp", "guestsTemp", "temporary", "temp", "guests"]);
     const allowPerm = pickShareFlag(body, ["allowPerm", "guestsPerm", "permanent", "perm"]);
-    rememberShare(name, allowTemp === undefined ? false : allowTemp, allowPerm === undefined ? false : allowPerm);
-    const flags = shareFlags(name);
+    rememberShare(ctx.fullPath, allowTemp === undefined ? false : allowTemp, allowPerm === undefined ? false : allowPerm);
+    const flags = shareFlags(ctx.fullPath);
     sendJson(res, 200, {
       ok: true,
       guestsTemp: flags.guestsTemp,
@@ -1463,6 +1905,11 @@ async function handle(req, res) {
       return;
     }
     const invite = found.invite;
+    const inviteRoom = findActiveRoomById(readRoomsStore(), found.roomId);
+    if (!inviteRoom) {
+      sendGuestGone(res, "revoked");
+      return;
+    }
     const token = signSession(VIEWER_USER || "spartan", Date.now(), {
       role: "guest",
       gid: invite.id,
@@ -1474,13 +1921,33 @@ async function handle(req, res) {
       ? Math.floor(PERMANENT_SESSION_MS / 1000)
       : Math.max(1, Math.ceil((invite.exp - Date.now()) / 1000)) + 24 * 60 * 60;
     res.writeHead(302, {
-      Location: "/",
+      Location: roomUrl(inviteRoom),
       "set-cookie": cookieHeader(token, req, false, left),
       "cache-control": "no-store",
       ...GUARD,
     });
     res.end();
     return;
+  }
+
+  const roomsStore = readRoomsStore();
+  let room = findRoomById(roomsStore, PRINCIPAL_ID);
+  let scoped = false;
+  let routePath = pathname;
+  const firstSegment = pathname.split("/").filter(Boolean)[0] || "";
+  if (firstSegment) {
+    const candidate = findActiveRoomBySlug(roomsStore, firstSegment);
+    if (candidate && candidate.slug) {
+      const rest = pathname.slice(firstSegment.length + 1) || "/";
+      if (rest === "" || rest === "/" || rest.startsWith("/api/") || rest.startsWith("/hls/")) {
+        room = candidate;
+        scoped = true;
+        routePath = rest || "/";
+      } else {
+        sendJson(res, 404, { error: "nao encontrado" });
+        return;
+      }
+    }
   }
 
   const opened = openSession(req);
@@ -1514,50 +1981,55 @@ async function handle(req, res) {
     return true;
   }
 
-  if (req.method === "GET" && pathname === "/api/me") {
+  if (req.method === "GET" && ((scoped && routePath === "/api/me") || (!scoped && pathname === "/api/me"))) {
     if (needsLogin()) return;
     const accessId = accessIdOf(session);
     const account = guest ? null : sessionUser(session.u);
-    sendJson(res, 200, {
+    const payload = {
       user: session.u,
       role: guest ? "guest" : (account ? account.role : ROLE_USER),
       kind: guest ? guestInviteKind(session) : "",
       accessId,
       mustChange: guest || !account ? false : Boolean(account.mustChange || !account.hash),
       exp: guest ? session.exp : 0,
-    });
+      rooms: roomsForSession(session, roomsStore),
+    };
+    if (scoped) {
+      payload.room = publicRoom(room);
+      payload.roomAllowed = roomAllows(session, room);
+    }
+    sendJson(res, 200, payload);
     return;
   }
 
-  if (pathname === "/api/guest" || pathname === "/api/guest/revoke") {
+  if (routePath === "/api/guest" || routePath === "/api/guest/revoke") {
     if (linkEnded()) return;
     if (!session || guest) {
       sendJson(res, 401, { error: "sem sessao" });
       return;
     }
-    if (req.method === "GET" && pathname === "/api/guest") {
-      sendJson(res, 200, guestBarPayload(loadGuestStore()));
+    if (!requireRoom(session, room, res)) return;
+    if (req.method === "GET" && routePath === "/api/guest") {
+      sendJson(res, 200, guestBarPayload(loadGuestStore(), room.id));
       return;
     }
-    if (req.method === "POST" && pathname === "/api/guest/revoke") {
+    if (req.method === "POST" && routePath === "/api/guest/revoke") {
       const body = await readJson(req);
       const kind = body.kind === "permanent" ? "permanent" : "temporary";
       const store = loadGuestStore();
-      store[kind] = null;
-      if (!store.temporary && !store.permanent) {
-        try { fs.unlinkSync(GUEST_FILE); } catch { /* já não estava */ }
-      } else {
-        saveGuestStore(store);
-      }
-      sendJson(res, 200, guestBarPayload(store));
+      const book = ensureRoomInvites(store, room.id);
+      book[kind] = null;
+      saveGuestStore(store);
+      sendJson(res, 200, guestBarPayload(store, room.id));
       return;
     }
-    if (req.method === "POST" && pathname === "/api/guest") {
+    if (req.method === "POST" && routePath === "/api/guest") {
       const body = await readJson(req);
       const store = loadGuestStore();
+      const book = ensureRoomInvites(store, room.id);
       const token = crypto.randomBytes(18).toString("base64url");
       if (body.permanent || body.kind === "permanent") {
-        if (store.permanent) {
+        if (book.permanent) {
           sendJson(res, 409, { error: "ja existe um link permanente" });
           return;
         }
@@ -1566,12 +2038,12 @@ async function handle(req, res) {
           sendJson(res, 400, { error: "convite invalido" });
           return;
         }
-        store.permanent = record;
+        book.permanent = record;
         saveGuestStore(store);
-        sendJson(res, 200, guestBarPayload(store));
+        sendJson(res, 200, guestBarPayload(store, room.id));
         return;
       }
-      if (store.temporary) {
+      if (book.temporary) {
         sendJson(res, 409, { error: "ja existe um link" });
         return;
       }
@@ -1580,22 +2052,23 @@ async function handle(req, res) {
         sendJson(res, 400, { error: "prazo invalido" });
         return;
       }
-      store.temporary = record;
+      book.temporary = record;
       saveGuestStore(store);
-      sendJson(res, 200, guestBarPayload(store));
+      sendJson(res, 200, guestBarPayload(store, room.id));
       return;
     }
     sendJson(res, 405, { error: "metodo invalido" });
     return;
   }
 
-  if (req.method === "POST" && pathname === "/api/password") {
+  if (req.method === "POST" && routePath === "/api/password") {
     await handlePassword(req, res);
     return;
   }
 
-  if (req.method === "POST" && pathname === "/api/watch") {
+  if (req.method === "POST" && routePath === "/api/watch") {
     if (needsLogin()) return;
+    if (!requireRoom(session, room, res)) return;
     const body = await readJson(req);
     const nick = cleanNick(body.nick);
     if (!nick) {
@@ -1612,110 +2085,144 @@ async function handle(req, res) {
       : (accessId === ACCESS_PERM ? permanentGuestsByStream : guestsByStream);
     for (const raw of names) {
       const name = String(raw || "");
-      if (safeStreamName(name) && guestMaySee(session, name)) {
-        touchViewer(book, name, viewerKey, now);
-        touchRoster(rosterByStream, name, viewerKey, nick, kind, now);
+      const fullPath = streamPath(room, name);
+      if (safeStreamName(name) && guestMaySee(session, fullPath)) {
+        touchViewer(book, fullPath, viewerKey, now);
+        touchRoster(rosterByStream, fullPath, viewerKey, nick, kind, now);
       }
     }
     sendJson(res, 200, { ok: true });
     return;
   }
 
-  if (req.method === "POST" && pathname === "/api/unwatch") {
+  if (req.method === "POST" && routePath === "/api/unwatch") {
     if (needsLogin()) return;
+    if (!requireRoom(session, room, res)) return;
     const body = await readJson(req);
     const name = String(body.name || "");
     if (safeStreamName(name)) {
+      const fullPath = streamPath(room, name);
       const accessId = accessIdOf(session);
       const kind = accessId === ACCESS_PERM ? "permanent" : (accessId === ACCESS_TEMP ? "temporary" : "");
       const viewerKey = watcherKey(req, guest, kind);
-      dropViewer(viewersByStream, name, viewerKey);
-      dropViewer(guestsByStream, name, viewerKey);
-      dropViewer(permanentGuestsByStream, name, viewerKey);
-      dropViewer(rosterByStream, name, viewerKey);
+      dropViewer(viewersByStream, fullPath, viewerKey);
+      dropViewer(guestsByStream, fullPath, viewerKey);
+      dropViewer(permanentGuestsByStream, fullPath, viewerKey);
+      dropViewer(rosterByStream, fullPath, viewerKey);
     }
     sendJson(res, 200, { ok: true });
     return;
   }
 
-  if (req.method === "GET" && pathname === "/api/audience") {
+  if (req.method === "GET" && routePath === "/api/audience") {
     if (needsLogin()) return;
     if (guest) {
       sendJson(res, 401, { error: "sem sessao" });
       return;
     }
+    if (!requireRoom(session, room, res)) return;
     const now = Date.now();
     const names = new Set();
     try {
-      for (const stream of await listStreams()) names.add(stream.name);
+      for (const stream of await listStreams(room)) names.add(stream.name);
     } catch { /* motor fora: ainda lista quem está pingando */ }
     for (const book of [viewersByStream, guestsByStream, permanentGuestsByStream, rosterByStream]) {
-      for (const name of book.keys()) names.add(name);
+      for (const fullPath of book.keys()) {
+        const parsed = splitStreamPath(fullPath, roomsStore);
+        if (parsed && parsed.room.id === room.id) names.add(parsed.nick);
+      }
     }
     const lives = [...names]
       .filter((name) => safeStreamName(name))
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
-      .map((name) => ({
-        name,
-        viewers: countViewers(viewersByStream, name, now),
-        guests: countViewers(guestsByStream, name, now),
-        permanent: countViewers(permanentGuestsByStream, name, now),
-        people: listRoster(rosterByStream, name, now),
-      }));
+      .map((name) => {
+        const fullPath = streamPath(room, name);
+        return {
+          name,
+          viewers: countViewers(viewersByStream, fullPath, now),
+          guests: countViewers(guestsByStream, fullPath, now),
+          permanent: countViewers(permanentGuestsByStream, fullPath, now),
+          people: listRoster(rosterByStream, fullPath, now),
+        };
+      });
     sendJson(res, 200, { lives });
     return;
   }
 
-  if (req.method === "GET" && pathname === "/api/streams") {
+  if (req.method === "GET" && routePath === "/api/streams") {
     if (needsLogin() || ownerLocked()) return;
-    const live = await listStreams();
-    const stopped = currentStopped(live);
-    const gone = new Set(stopped);
+    if (!requireRoom(session, room, res)) return;
+    const live = await listStreams(room);
+    const stoppedAll = currentStopped(live);
+    const stopped = stoppedAll
+      .map((fullPath) => {
+        const parsed = splitStreamPath(fullPath, roomsStore);
+        return parsed && parsed.room.id === room.id ? parsed.nick : "";
+      })
+      .filter(Boolean);
+    const gone = new Set(stoppedAll);
     const now = Date.now();
     // Lives ativas (sem filtro de convidado) — thumb não some se o convidado não pode ver.
-    const visibleLive = live.filter((stream) => !gone.has(stream.name));
+    const visibleLive = live.filter((stream) => !gone.has(stream.fullPath));
     const streams = visibleLive
-      .filter((stream) => guestMaySee(session, stream.name))
+      .filter((stream) => guestMaySee(session, stream.fullPath))
       .map((stream) => ({
-        ...stream,
-        thumbAt: thumbStamp(stream.name),
-        viewers: countViewers(viewersByStream, stream.name, now),
-        guests: countViewers(guestsByStream, stream.name, now),
-        permanent: countViewers(permanentGuestsByStream, stream.name, now),
+        name: stream.name,
+        readyTime: stream.readyTime,
+        thumbAt: thumbStamp(stream.fullPath),
+        viewers: countViewers(viewersByStream, stream.fullPath, now),
+        guests: countViewers(guestsByStream, stream.fullPath, now),
+        permanent: countViewers(permanentGuestsByStream, stream.fullPath, now),
       }));
     const switchingAll = collectSwitching(switchingUntil, visibleLive);
-    const switching = switchingAll.filter((name) => guestMaySee(session, name));
-    const switchingKinds = collectSwitchKinds(switchingUntil);
-    sweepThumbsThrottled(visibleLive.map((stream) => stream.name), switchingAll);
+    const switching = switchingAll
+      .filter((fullPath) => guestMaySee(session, fullPath))
+      .map((fullPath) => {
+        const parsed = splitStreamPath(fullPath, roomsStore);
+        return parsed && parsed.room.id === room.id ? parsed.nick : "";
+      })
+      .filter(Boolean);
+    const switchingKinds = {};
+    for (const fullPath of switchingAll) {
+      const parsed = splitStreamPath(fullPath, roomsStore);
+      if (!parsed || parsed.room.id !== room.id) continue;
+      const kind = switchingUntil.get(fullPath)?.kind;
+      if (kind) switchingKinds[parsed.nick] = kind;
+    }
+    sweepThumbsThrottled(visibleLive.map((stream) => stream.fullPath), switchingAll);
     sendJson(res, 200, { streams, stopped, switching, switchingKinds });
     return;
   }
 
-  if (req.method === "GET" && pathname.startsWith("/hls/")) {
+  if (req.method === "GET" && routePath.startsWith("/hls/")) {
     if (needsLogin() || ownerLocked()) return;
-    const pieces = pathname.split("/").filter(Boolean);
+    if (!requireRoom(session, room, res)) return;
+    const pieces = routePath.split("/").filter(Boolean);
     const name = pieces[1] || "";
     const rest = pieces.slice(2).join("/");
     if (!safeStreamName(name) || !safeHlsRest(rest)) {
       sendJson(res, 400, { error: "caminho invalido" });
       return;
     }
-    if (!guestMaySee(session, name)) {
+    const fullPath = streamPath(room, name);
+    if (!guestMaySee(session, fullPath)) {
       sendJson(res, 404, { error: "live indisponivel" });
       return;
     }
-    await proxyHls(req, res, name, rest, safeHlsSearch(url.search));
+    await proxyHls(req, res, fullPath, rest, safeHlsSearch(url.search));
     return;
   }
 
-  if (req.method === "GET" && pathname.startsWith("/api/thumb/")) {
+  if (req.method === "GET" && routePath.startsWith("/api/thumb/")) {
     if (needsLogin() || ownerLocked()) return;
-    const name = pathname.slice("/api/thumb/".length);
-    if (!guestMaySee(session, name)) {
+    if (!requireRoom(session, room, res)) return;
+    const name = routePath.slice("/api/thumb/".length);
+    const fullPath = streamPath(room, name);
+    if (!guestMaySee(session, fullPath)) {
       sendJson(res, 404, { error: "sem imagem" });
       return;
     }
-    const filePath = thumbFile(name);
+    const filePath = thumbFile(fullPath);
     if (!filePath || !fs.existsSync(filePath)) {
       sendJson(res, 404, { error: "sem imagem" });
       return;
@@ -1758,8 +2265,8 @@ async function handle(req, res) {
     return;
   }
 
-  if ((req.method === "GET" || req.method === "HEAD") && STATIC[pathname]) {
-    const item = STATIC[pathname];
+  if ((req.method === "GET" || req.method === "HEAD") && STATIC[routePath]) {
+    const item = STATIC[routePath];
     const asset = staticAsset(item);
     const base = {
       "cache-control": item.cache,

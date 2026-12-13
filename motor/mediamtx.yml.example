@@ -13,6 +13,15 @@ pprof: false
 
 rtmp: true
 rtmpAddress: :1935
+# RTMPS para quem transmite de fora (o .exe novo usa esta porta).
+# "optional" mantém a 1935 aberta para o .exe antigo durante a transição;
+# depois que todos atualizarem, troque para "strict" e feche a 1935.
+rtmpEncryption: optional
+rtmpsAddress: :1936
+# Certificado Let's Encrypt do NPM (volume npm_letsencrypt). Ajuste npm-N
+# para o certificado do domínio mostrado no painel do NPM.
+rtmpServerKey: /certs/letsencrypt/live/npm-3/privkey.pem
+rtmpServerCert: /certs/letsencrypt/live/npm-3/fullchain.pem
 
 hls: true
 hlsAddress: :8888

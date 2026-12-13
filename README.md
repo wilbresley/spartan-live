@@ -1,6 +1,6 @@
 # Spartan Live
 
-Transmissão de tela no próprio servidor. Um programa Windows publica o monitor por RTMP. O site autentica quem assiste e entrega HLS de baixa latência. O servidor não recodifica e não grava. No PC, a caixa Guardar 10 min pode manter só o rolo recente.
+Transmissão de tela no próprio servidor. Um programa Windows publica o monitor por RTMPS (ou RTMP na LAN/transição). O site autentica quem assiste e entrega HLS de baixa latência. O servidor não recodifica e não grava. No PC, a caixa Guardar 10 min pode manter só o rolo recente.
 
 O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120 segmentos de 1 segundo, montados com partes de 100 ms.
 
@@ -8,11 +8,11 @@ O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120
 
 | Serviço | Função |
 | --- | --- |
-| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.21.4. Recebe RTMP na porta 1935 e gera LL-HLS. |
+| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.21.4. Recebe RTMPS na 1936 (e RTMP na 1935 durante a transição) e gera LL-HLS. |
 | `spartan-live-site` | Login, proxy do HLS e a página. Escuta 8097 no host e 8080 no container. |
 | `publisher` | Programa Windows. O arquivo único é `SpartanLive.exe`. |
 
-O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e envio FLV/RTMP. O site só libera a lista, o HLS e o download para quem tem sessão.
+O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e envio FLV/RTMPS. O site só libera a lista, o HLS e o download para quem tem sessão.
 
 ## Requisitos
 
@@ -123,7 +123,7 @@ O site entrega só esse arquivo, e só com sessão. No modo celular, antes de ba
 
 ### Uso
 
-O programa pede apelido, senha da conta, servidor, tela ou janela/jogo, som do PC, microfone e a qualidade. Com a Página marcada, antes de abrir o vídeo ele confere a conta no site: se a senha não conferir, a live nem começa e aparece o aviso de que a conta ou a senha não conferem. O botão **Entrar**, ao lado do campo Senha, confere a conta no site antes: quando a conta confere, apelido, senha, Servidor e Restreamer somem e fica só o botão **Conta · apelido**, no canto de cima à esquerda, com **Servidor e Restreamer…** (para corrigir o IP ou desmarcar a Página) e **Sair**. Sair apaga a senha guardada no computador e traz o formulário de volta; com a live no ar, ele pede para parar a transmissão primeiro. Conta ou senha erradas, tentativas demais e servidor fora do ar deixam o formulário à mostra. O padrão é 1080p 60. A janela é Qt 6 (PySide6), sem a barra do Windows, e abre em 580×840 no centro do monitor principal. Arrastar a faixa de cima move a janela. As bordas e os cantos redimensionam pelo próprio Windows. O botão maximizar guarda o tamanho anterior.
+O programa pede apelido, senha da conta, servidor, sala, tela ou janela/jogo, som do PC, microfone e a qualidade. Com a Página marcada, antes de abrir o vídeo ele confere a conta no site: se a senha não conferir, a live nem começa e aparece o aviso de que a conta ou a senha não conferem. O botão **Entrar**, ao lado do campo Senha, confere a conta no site antes: quando a conta confere, apelido, senha, Servidor e Restreamer somem e ficam o botão **Conta · apelido**, no canto de cima à esquerda, e a linha **Sala** com as salas que a conta pode usar. Se o usuário e a senha estiverem salvos, o programa tenta entrar sozinho ao abrir (sem popup em falha) e não inicia a live. O botão Conta tem **Servidor e Restreamer…** (para corrigir o endereço ou desmarcar a Página) e **Sair**. Sair apaga a senha guardada no computador e traz o formulário de volta; com a live no ar, ele pede para parar a transmissão primeiro. Conta ou senha erradas, tentativas demais e servidor fora do ar deixam o formulário à mostra. O padrão é 1080p 60. A janela é Qt 6 (PySide6), sem a barra do Windows, e abre em 580×840 no centro do monitor principal. Arrastar a faixa de cima move a janela. As bordas e os cantos redimensionam pelo próprio Windows. O botão maximizar guarda o tamanho anterior.
 
 O seletor **Tela** abre um painel visual com **miniaturas ao vivo** separadas em duas seções — **Telas** (`Tela 1 — ...`) e **Janelas e Programas** (`Janela: Título (jogo.exe)`) — com campo de busca no topo para filtrar pelo nome ou executável e botão **↻ Atualizar**. Na captura de janela/jogo, o programa usa *Windows Graphics Capture* e esconde a borda amarela com `IsBorderRequired = False`; essa API só existe do Windows 11 (build 20348) em diante. No Windows 10, onde a interface não existe, a janela vai pelo `PrintWindow` (`PW_RENDERFULLCONTENT`, com ponteiro real) para sair sem borda. Antes de escolher, ele faz uma prova de ~1 s com três quadros: se o `PrintWindow` volta com imagem e o custo médio por quadro cabe em dois quadros do fps pedido, a janela vai por ele, sem borda; se volta preto, falha ou passa disso, o WGC assume (aí com a borda amarela, mas sem risco de travar o jogo). A taxa é conferida de novo com a live no ar, em períodos de 2 s: dois períodos seguidos mais de 20% abaixo do fps pedido e o WGC assume sozinho. Isso existe porque no fullhd o quadro pode não caber no intervalo de 60 fps e a transmissão vira taxa variável: o GOP de 60 quadros estica para 1,5 s, as partes do HLS desmontam e o vídeo enrosca para todo mundo. A cópia do quadro para a live usa `BitBlt` quando a janela já tem o tamanho final e `StretchBlt` em `COLORONCOLOR` na redução — no 1080p medido, `HALFTONE` custava 36 a 43 ms por quadro (teto de ~25 fps) contra 16 a 22 ms do `COLORONCOLOR`. A escolha fica guardada por programa em `borda_exes` no `config.json`, e a caixa **Sem a borda amarela**, que aparece só quando o alvo é janela/jogo, força o caminho sem borda. Se o `PrintWindow` parar de dar quadro no meio da live, o WGC volta sozinho para a imagem não ficar preta. Só cai no `PrintWindow` (`PW_RENDERFULLCONTENT`, com ponteiro real) quando o WGC não abre de jeito nenhum, ou quando abre e fica cerca de 1 s sem quadro. Em PC com placa dedicada e iGPU, o WGC abre o Direct3D na dedicada (mais VRAM). A abertura de janela espera até 10 s pelo primeiro horário do ffmpeg; tela inteira continua em 4 s. Ao trocar de tela, de janela ou de qualidade, a sessão anterior é fechada (`IClosable.Close`) antes de soltar o Direct3D. Sem esse fechamento, cada troca deixava as threads e a memória da sessão antiga dentro do Spartan Live. A troca não espera essa limpeza: o ffmpeg anterior é encerrado e a captura nova começa em seguida. O processo de ffmpeg que já morreu é descartado à parte, sem fechar o cano da imagem nem o do som que estão no ar.
 
@@ -133,13 +133,13 @@ Abaixo de 580×840 aparecem barras de rolagem independentes, vertical, horizonta
 
 Com a live aberta, a faixa de status mostra os dois contadores, mesmo quando um deles é zero. O olho é quem está logado na conta da página. A ampulheta é quem entrou pelo link temporário.
 
-O apelido tem 2 a 24 caracteres: letras minúsculas, números, `_` e `-`, sem acento. Ele é o nome da live **e** o nome da conta no site: o motor só aceita publicar no caminho que é igual à conta, então ninguém entra na live de outra pessoa com a senha ou o apelido dela. O que foge disso é limpo no próprio campo: "José" vira `jos`, "Ana" vira `ana`.
+O apelido tem 2 a 24 caracteres: letras minúsculas, números, `_` e `-`, sem acento. Ele é o nome da live **e** o nome da conta no site. Na sala principal o caminho é `<apelido>`; nas salas nomeadas é `<sala>/<apelido>`. O motor exige a conta e a sala; ninguém entra na live de outra pessoa com a senha ou o apelido dela. O que foge disso é limpo no próprio campo: "José" vira `jos`, "Ana" vira `ana`.
 
-O campo Servidor aceita IPv4 ou domínio, sem `http://`. O programa remove esquema, caminho e porta escritos ali. O RTMP usa a porta do `publish.json`, 1935. Um IP avisa o site em `http://IP:8097`. Um domínio tenta `https://dominio` e, se falhar, `http://dominio:8097`.
+O campo Servidor aceita host, `host:porta`, ou um link `https://dominio/sala`. Sem caminho, depois do login o programa lista as salas ativas da conta (0 = sem acesso, 1 = direto, 2+ = seletor) e lembra a última. Com `https://dominio/sala`, ele pré-seleciona e valida. IP privado/LAN avisa o site em `http://IP:8097`; domínio público exige HTTPS e **nunca** cai para HTTP. Quando o site informa RTMPS, a publicação usa `rtmps://dominio:1936`; sem RTMPS, o modo legado usa `rtmp://dominio:1935`.
 
-A caixa **Página** (ligada por padrão) fica no campo Servidor e manda a live para o site dos amigos. A caixa **Restreamer**, na linha de baixo, manda uma cópia se estiver marcada e com um endereço `rtmp://` ou `rtmps://` do [Restreamer](https://github.com/datarhei/restreamer) (Docker datarhei, não Restream.io), sem recodificar. As duas são independentes: as duas, só uma, ou nenhuma. A porta 1935 é do Spartan Live; o Restreamer precisa de outra (por exemplo 1936), senão os dois brigam no mesmo soquete. Esse destino extra não entra no `docker compose` daqui: sobe no Docker de quem usa, com a URL que o próprio Restreamer mostra.
+A caixa **Página** (ligada por padrão) fica no campo Servidor e manda a live para o site dos amigos. A caixa **Restreamer**, na linha de baixo, manda uma cópia se estiver marcada e com um endereço `rtmp://` ou `rtmps://` do [Restreamer](https://github.com/datarhei/restreamer) (Docker datarhei, não Restream.io), sem recodificar. As duas são independentes: as duas, só uma, ou nenhuma. A 1936 é do RTMPS do Spartan Live; o Restreamer precisa de outra porta (por exemplo 1937), senão os dois brigam no mesmo soquete. Esse destino extra não entra no `docker compose` daqui: sobe no Docker de quem usa, com a URL que o próprio Restreamer mostra.
 
-Apelido, senha da conta, servidor, caixa Página, caixa Restreamer, endereço Restreamer, qualidade, monitor, aparelhos, a caixa **Sem a borda amarela** (`borda`) e a captura que deu certo em cada programa (`borda_exes`) ficam em `%APPDATA%\SpartanLive\config.json`. A senha fica ali criptografada pelo DPAPI do Windows, no campo `password_enc`, com o prefixo `dpapi:v1:` e em base64: só este usuário deste PC abre, e um `config.json` copiado para outro PC ou para outro usuário do Windows não revela a senha. Um `config.json` da versão antiga, com a senha em texto puro em `password`, é migrado na primeira abertura: o texto puro é apagado e entra o `password_enc`. Se o Windows recusar a criptografia, o programa grava a senha vazia, nunca texto puro. O `publish.json` continua só com host e porta do motor, sem conta. O log fica em `%APPDATA%\SpartanLive\spartan.log`, por 30 dias, sem senha. Em cada início ele anota a build do Windows, as placas DXGI com VRAM e qual seria escolhida para WGC, o modo real (`window` / `ddagrab` / `gdigrab`), o encoder, o alvo (tela ou `exe`/`hwnd`/`pid`), a GPU do WGC ou o motivo do PrintWindow, e nas falhas o tempo de espera, os frames vistos e o detalhe do ffmpeg. A pasta temporária do executável só descompacta o programa.
+Apelido, senha da conta, servidor, sala (`room`), caixa Página, caixa Restreamer, endereço Restreamer, qualidade, monitor, aparelhos, a caixa **Sem a borda amarela** (`borda`) e a captura que deu certo em cada programa (`borda_exes`) ficam em `%APPDATA%\SpartanLive\config.json`. A senha fica ali criptografada pelo DPAPI do Windows, no campo `password_enc`, com o prefixo `dpapi:v1:` e em base64: só este usuário deste PC abre, e um `config.json` copiado para outro PC ou para outro usuário do Windows não revela a senha. Um `config.json` da versão antiga, com a senha em texto puro em `password`, é migrado na primeira abertura: o texto puro é apagado e entra o `password_enc`. Se o Windows recusar a criptografia, o programa grava a senha vazia, nunca texto puro. O `publish.json` continua só com host e porta do motor, sem conta. O log fica em `%APPDATA%\SpartanLive\spartan.log`, por 30 dias, sem senha e sem token. Em cada início ele anota a build do Windows, as placas DXGI com VRAM e qual seria escolhida para WGC, o modo real (`window` / `ddagrab` / `gdigrab`), o encoder, o alvo (tela ou `exe`/`hwnd`/`pid`), a GPU do WGC ou o motivo do PrintWindow, e nas falhas o tempo de espera, os frames vistos e o detalhe do ffmpeg. A pasta temporária do executável só descompacta o programa.
 
 O som do PC começa no alto-falante padrão, ou no programa salvo se ele ainda estiver aberto. Dá para trocar o dispositivo, o programa ou o microfone com a live aberta. Os dois em "Sem som" deixam a faixa de áudio em silêncio até a pessoa escolher uma fonte, sem parar a live.
 
@@ -169,7 +169,8 @@ O player abre em `lowLatencyMode` e deixa a distância da borda ao próprio mani
 | --- | --- | --- |
 | 443 | Página atrás de um proxy HTTPS | Sim |
 | 8097 | Página direta | Só na rede local |
-| 1935 | RTMP do programa | Sim, se alguém transmitir de fora |
+| 1935 | RTMP legado do programa | Só durante a transição; depois feche para a internet |
+| 1936 | RTMPS do programa | Sim, para quem transmite de fora |
 | 8888, 9997 | HLS e API do MediaMTX | Não. Só entre os containers |
 
 Quem assiste de fora usa o domínio na 443. O proxy precisa disto. Sem `proxy_buffering off` o HLS atrasa, e sem `X-Forwarded-Proto` o cookie de sessão em HTTPS sai sem a marca Secure.
@@ -186,7 +187,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 Troque `192.168.1.10` pelo IP do host na rede local. Dentro de um container, `127.0.0.1` é o próprio container. No Nginx Proxy Manager, `proxy_buffering off` e `proxy_read_timeout 3600s` vão na configuração avançada do domínio.
 
-O proxy laranja do Cloudflare encaminha HTTP e HTTPS. RTMP continua no DNS direto, sem esse proxy, com a TCP 1935 encaminhada no roteador.
+O proxy laranja do Cloudflare encaminha HTTP e HTTPS. RTMPS vai no DNS direto, sem esse proxy, com a TCP 1936 encaminhada no roteador. Se um dia o DNS virar laranja, use um subdomínio DNS-only só para o RTMPS.
 
 ## Página
 
@@ -224,9 +225,30 @@ Quem entra pelo link temporário vê o tempo restante no topo; quem entra pelo p
 
 Quem entra por esse endereço assiste a grade, o volume e o teatro, e só vê as lives cujo dono marcou o tipo de convite no programa. Não vê o gerador, a lista de espectadores, o download do programa nem a troca de senha. Link vencido, revogado ou desconhecido abre uma tela cinza com os GIFs tristes. Quem já estava assistindo continua nessa tela, sem voltar ao login: o texto diz se o convite foi revogado ou se o tempo acabou. O cookie de sessão é um só por navegador (e as janelas anônimas do mesmo navegador compartilham esse cookie). Abrir o link temporário e o permanente na mesma sessão anônima faz o segundo atropelar o primeiro — para testar os dois ao mesmo tempo, use dois navegadores diferentes (por exemplo Chrome e Edge).
 
+## Salas por URL
+
+A sala principal é `/`. O admin cria as demais em **Ajustes → Pessoas → Salas**; nada é criado de fábrica (`rpg`, `spartan` etc. só existem se o admin criar). Ali ele marca os membros, edita o nome, arquiva e restaura. A principal não pode ser arquivada.
+
+Ao entrar: **0 salas** mostra “sem acesso”; **1** entra direto; **2+** mostra o seletor. Dentro do app, a linha **Salas** em Ajustes troca de sala; a sala atual fica desativada. A principal, quando escolhida no seletor, usa `/?sala=principal`.
+
+Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **permanente**. O temporário vencido não volta: quando a área de convites é aberta, o site gera um novo de 24h pronto para copiar. O link continua `/v/<código>`, cai na sala dona e não serve para outra. O convidado só vê as lives cujo transmissor marcou o tipo de convite no programa.
+
+O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
+
+## RTMPS (transmitir de fora)
+
+Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 continua aberta para eles assistirem; a 1935 fica só durante a transição do `.exe` antigo.
+
+- `.env`: `RTMPS_HOST=spartanlive.bresley.win` e `RTMPS_PORT=1936`.
+- O motor monta o volume `npm_letsencrypt` e usa `rtmpEncryption: optional` (ou `strict` depois), `rtmpsAddress: :1936` e `rtmpServerKey`/`rtmpServerCert` do certificado do NPM (o `npm-N` mostrado no painel; hoje `npm-3`).
+- Libere **TCP 1936** no firewall e no port-forward do roteador. A 1935 fecha para a internet quando todos os transmissores estiverem no `.exe` novo.
+- O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`.
+- O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
+- O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.bresley.win:1936`.
+
 ## Contas
 
-Cada pessoa tem a própria conta em `users.json`, no volume `spartan-viewer`, com papel de admin ou de usuário. Na instalação nova, o admin é o `VIEWER_USER` (por padrão `spartan`), com senha sorteada e troca obrigatória no primeiro login. Qualquer conta com senha assiste a grade; **Pessoas → Contas de acesso** só abre para o admin.
+Cada pessoa tem a própria conta em `users.json`, no volume `spartan-viewer`, com papel de admin ou de usuário. Na instalação nova, o admin é o `VIEWER_USER` (por padrão `spartan`), com senha sorteada e troca obrigatória no primeiro login. Qualquer conta com senha assiste a grade; **Pessoas → Contas de acesso** só abre para o admin. Para dar acesso a uma sala, use **Pessoas → Salas → Membros**; a conta pode estar em várias salas e cai em “sem acesso” se não estiver em nenhuma.
 
 O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsculo, 2 a 24 caracteres, letras, números, `_` e `-`. A conta nasce **sem senha** e não entra no site nem publica até usar o link. O botão **Copiar link** pega o endereço `/p/...`, que vale 7 dias e serve uma vez só: a página pede a senha nova (mínimo 8, diferente do nome da conta e fora da lista de senhas óbvias) e já entra logada.
 
@@ -244,9 +266,11 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 
 A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos.
 
+Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto de publicação e o comando do `ffmpeg` não carrega a senha. O `.exe` antigo usa senha só no modo legado (RTMP 1935). O login e os avisos nunca caem para HTTP em domínio público. O `.env` fica `600`. A API do NPM entrega a chave privada de certificados customizados para qualquer admin: apague contas temporárias e não guarde chaves em arquivo/chat.
+
 `X-Forwarded-For` só é aceito quando o pedido chega de um proxy local. Acesso direto na 8097 não escolhe o próprio IP.
 
-O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser o nome dessa conta. A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais: o `.exe` velho não publica. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
+O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser `<sala>/<conta>` (ou `<conta>` na principal). A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais. O `.exe` novo usa um token curto de publicação (a senha não vai no `ffmpeg`); o `.exe` antigo com conta ainda publica por RTMP 1935 enquanto essa porta estiver aberta. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, por sala, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
 
 Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
 

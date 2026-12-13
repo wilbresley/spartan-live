@@ -84,6 +84,8 @@ from spartan_live import (
     explain_error,
     prune_log_text,
     rtmp_url,
+    parse_server,
+    clean_room_list,
     run_with_timeout,
     list_sound_devices,
     looks_like_ip,
@@ -231,10 +233,7 @@ class PublisherTests(unittest.TestCase):
         self.assertFalse(looks_like_ip("live.exemplo.net"))
         self.assertEqual(
             notify_targets("live.exemplo.net", "stop"),
-            [
-                "https://live.exemplo.net/api/stop",
-                "http://live.exemplo.net:8097/api/stop",
-            ],
+            ["https://live.exemplo.net/api/stop"],
         )
         self.assertEqual(
             notify_targets("192.168.1.10", "claim"),
@@ -242,15 +241,10 @@ class PublisherTests(unittest.TestCase):
         )
         self.assertEqual(
             notify_targets("live.exemplo.net", "switch"),
-            [
-                "https://live.exemplo.net/api/switch",
-                "http://live.exemplo.net:8097/api/switch",
-            ],
+            ["https://live.exemplo.net/api/switch"],
         )
-        self.assertEqual(
-            notify_targets("203.0.113.10", "thumb"),
-            ["http://203.0.113.10:8097/api/thumb"],
-        )
+        # IP público nunca recebe senha por HTTP; use o domínio https.
+        self.assertEqual(notify_targets("8.8.8.8", "thumb"), [])
 
     def test_abrir_com_o_windows_so_abre_o_programa(self):
         command = startup_command(r"C:\Apps\SpartanLive.exe")
@@ -288,6 +282,35 @@ class PublisherTests(unittest.TestCase):
     def test_rtmp_esconde_a_senha_na_montagem_sem_quebrar_url(self):
         url = rtmp_url({"host": "http://192.168.1.10:8097/", "port": 1935, "user": "publisher", "password": "abc"}, "Ana_1")
         self.assertEqual(url, "rtmp://192.168.1.10:1935/Ana_1?user=publisher&pass=abc")
+
+    def test_link_da_sala_e_rtmps_com_token(self):
+        self.assertEqual(
+            parse_server("https://spartanlive.bresley.win/rpg/"),
+            ("spartanlive.bresley.win", "rpg"),
+        )
+        self.assertEqual(parse_server("192.168.100.16"), ("192.168.100.16", ""))
+        self.assertEqual(parse_server("https://spartanlive.bresley.win"), ("spartanlive.bresley.win", ""))
+        url = rtmp_url({
+            "host": "spartanlive.bresley.win",
+            "rtmp_host": "spartanlive.bresley.win",
+            "rtmps": True,
+            "port": 1936,
+            "room": "rpg",
+            "user": "ana",
+            "token": "tok_123",
+        }, "ana")
+        self.assertEqual(
+            url,
+            "rtmps://spartanlive.bresley.win:1936/rpg/ana?user=ana&pass=tok_123",
+        )
+        self.assertEqual(
+            rtmp_url({"host": "spartanlive.bresley.win", "port": 1935, "room": "", "user": "ana", "token": "tok_123"}, "ana"),
+            "rtmp://spartanlive.bresley.win:1935/ana?user=ana&pass=tok_123",
+        )
+        self.assertEqual(
+            clean_room_list([{"id": "principal", "slug": "", "name": "Sala principal"}]),
+            [{"id": "principal", "slug": "", "name": "Sala principal", "url": ""}],
+        )
         self.assertEqual(clean_host("192.168.1.10"), "192.168.1.10")
         self.assertEqual(clean_host("https://live.exemplo.net/sala"), "live.exemplo.net")
 

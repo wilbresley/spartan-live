@@ -39,6 +39,26 @@
     </form>
   </section>
 
+  <section id="room-picker" class="login-wrap hidden">
+    <div class="panel">
+      <img class="login-logo" src="/spartan-live.png" alt="Spartan Live">
+      <h1>Escolha a sala</h1>
+      <p class="muted">Você tem acesso a mais de uma sala. Escolha onde quer entrar.</p>
+      <div id="room-picker-list" class="room-picks"></div>
+      <button id="room-picker-logout" type="button" class="ghost">Sair</button>
+    </div>
+  </section>
+
+  <section id="no-room-view" class="login-wrap hidden">
+    <div class="panel">
+      <img class="login-logo" src="/spartan-live.png" alt="Spartan Live">
+      <h1 id="no-room-title">Sem acesso</h1>
+      <p id="no-room-text" class="muted">Sua conta não tem acesso a nenhuma sala.</p>
+      <div id="no-room-list" class="room-picks"></div>
+      <button id="no-room-logout" type="button" class="ghost">Sair</button>
+    </div>
+  </section>
+
   <section id="app-view" class="hidden">
     <header>
       <button id="rail-toggle" type="button" aria-label="Menu" aria-expanded="false">☰</button>
@@ -179,6 +199,10 @@
           </div>
           <p id="m-set-note" class="m-set-note"></p>
         </section>
+        <section class="m-set-group hidden" id="m-set-rooms-group">
+          <h2>Salas</h2>
+          <button id="m-set-rooms" class="m-row" type="button"><span>Trocar de sala</span><em id="m-set-rooms-val">Abrir</em></button>
+        </section>
         <section class="m-set-group">
           <h2>Preferências</h2>
           <button id="m-set-chimes" class="m-row" type="button"><span>Sons de entrada</span><em id="m-set-chimes-val">Ligados</em></button>
@@ -188,6 +212,7 @@
         <section class="m-set-group hidden" id="m-set-people">
           <h2>Pessoas</h2>
           <button id="m-set-users" class="m-row" type="button"><span>Contas de acesso</span><em>Abrir</em></button>
+          <button id="m-set-rooms-admin" class="m-row" type="button"><span>Salas</span><em>Abrir</em></button>
         </section>
         <section class="m-set-group" id="m-set-account">
           <h2>Conta</h2>
@@ -286,6 +311,44 @@
       <p id="users-message" class="users-message hidden" role="status"></p>
       <div class="users-actions">
         <button id="users-close" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rooms-switch-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="rooms-switch-title">
+    <div class="rooms-card">
+      <h2 id="rooms-switch-title">Salas</h2>
+      <ul id="rooms-switch-list" class="rooms-list"></ul>
+      <div class="rooms-actions">
+        <button id="rooms-switch-close" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rooms-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="rooms-title">
+    <div class="rooms-card">
+      <div id="rooms-admin-main">
+        <h2 id="rooms-title">Salas</h2>
+        <p class="muted">A sala principal fica em <strong>/</strong> e não pode ser arquivada. As demais usam <strong>/nome</strong>.</p>
+        <ul id="rooms-admin-list" class="rooms-list"></ul>
+        <p id="rooms-message" class="users-message hidden" role="status"></p>
+        <form id="rooms-create" class="rooms-create">
+          <input id="rooms-name" name="name" maxlength="48" placeholder="Nome da sala" required>
+          <input id="rooms-slug" name="slug" maxlength="32" placeholder="slug (ex.: rpg)" autocapitalize="none" spellcheck="false" required>
+          <button type="submit">Criar sala</button>
+        </form>
+      </div>
+      <div id="rooms-members" class="hidden">
+        <h2 id="rooms-members-title">Membros</h2>
+        <p class="muted">Marque quem pode entrar e transmitir nesta sala.</p>
+        <ul id="rooms-members-list" class="rooms-members-list"></ul>
+        <div class="rooms-actions">
+          <button id="rooms-members-back" type="button">Voltar</button>
+          <button id="rooms-members-save" type="button">Salvar membros</button>
+        </div>
+      </div>
+      <div class="rooms-actions" id="rooms-admin-actions">
+        <button id="rooms-close" type="button">Fechar</button>
       </div>
     </div>
   </div>
