@@ -25,6 +25,20 @@
 - Prévia de link das salas usa o endereço aberto no navegador, sem domínio fixo no HTML.
 - `.env.example` corrigido (`RTMPS_HOST=` e `RTMPS_PORT=1936` em linhas separadas).
 
+### Testes, validação e deploy
+
+- Site: **117 testes** passando, incluindo chave OBS, duas opções de URL, autorização
+  por conta/sala, revogação e compartilhamento.
+- Programa: **65 testes** passando; nenhum `.exe` novo foi gerado porque o programa
+  Windows não mudou.
+- Deploy de produção: commit `aa75d9b`, `spartan-live-site` reconstruído e `healthy`;
+  motor não foi reiniciado. `/health` responde `{"ok":true,"motor":true}` e
+  `/api/obs` sem sessão responde `401`.
+- Porta **1936** validada de fora do container: TCP aberto, TLS 1.3 e certificado
+  autorizado para o domínio.
+- No servidor, `.env` e `motor/mediamtx.yml` ficaram com permissão `600`. O
+  `publisher/publish.json` não existe nessa instalação e não é necessário para o site.
+
 ## 13/12/2026 — Salas por URL, RTMPS e ajustes de experiência
 
 ### Salas e permissões

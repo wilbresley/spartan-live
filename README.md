@@ -12,7 +12,7 @@ O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120
 | `spartan-live-site` | Login, proxy do HLS e a página. Escuta 8097 no host e 8080 no container. |
 | `publisher` | Programa Windows. O arquivo único é `SpartanLive.exe`. |
 
-O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e envio FLV/RTMPS. O site só libera a lista, o HLS e o download para quem tem sessão.
+O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e envio FLV/RTMPS. O site só libera a lista, o HLS e o download para quem tem sessão. O OBS Studio entra como cliente externo opcional, usando a chave de ingestão da conta; ele não é um serviço do `docker compose`.
 
 ## Requisitos
 
@@ -246,7 +246,7 @@ Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 contin
 - `.env`: `RTMPS_HOST=spartanlive.example.com` e `RTMPS_PORT=1936`.
 - O motor monta o volume `npm_letsencrypt` e usa `rtmpEncryption: optional` (ou `strict` depois), `rtmpsAddress: :1936` e `rtmpServerKey`/`rtmpServerCert` do certificado do NPM (o `npm-N` mostrado no painel; hoje `npm-3`).
 - Libere **TCP 1936** no firewall e no port-forward do roteador. A 1935 fecha para a internet quando todos os transmissores estiverem no `.exe` novo.
-- O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`.
+- O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`. O OBS usa a mesma porta **1936** com a chave de ingestão da conta.
 - No PC da própria LAN, use `192.168.1.10` no campo Servidor: o site devolve RTMP local com token, então a 1935 pode ficar fechada para fora sem derrubar você. O domínio público é para quem transmite de fora (RTMPS).
 - O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
 - O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.example.com:1936`.
@@ -310,6 +310,20 @@ salas permitidas e derrubar a live dela. Trate como senha, não mostre em prints
 **Revogar chave** se vazar. O tráfego de fora é RTMPS; a 1935 sem criptografia fica só
 na LAN.
 
+Se o OBS não conectar:
+
+- Confira se o Serviço é **Personalizado** e se a URL/base e a chave são exatamente uma
+  das opções copiadas do site; não edite o `?token=` à mão.
+- Fora da LAN, use `rtmps://...:1936`. RTMP na 1935 é só para a rede local ou transição.
+- Teste de fora com `Test-NetConnection dominio -Port 1936`; o esperado é
+  `TcpTestSucceeded : True`. Se falhar, veja firewall/port-forward/container.
+- OBS exige certificado de CA pública; certificado autoassinado ou acesso por IP não
+  funciona no RTMPS. Na LAN, use a opção RTMP.
+- Use H.264 + AAC, uma faixa de áudio e desligue multitrack/simulcast. HEVC/AV1 podem
+  não tocar no navegador.
+- Se a chave foi revogada ou a senha redefinida, gere uma nova em
+  **Ajustes → Conta → OBS Studio**.
+
 ## Contas
 
 Cada pessoa tem a própria conta em `users.json`, no volume `spartan-viewer`, com papel de admin ou de usuário. Na instalação nova, o admin é o `VIEWER_USER` (por padrão `spartan`), com senha sorteada e troca obrigatória no primeiro login. Qualquer conta com senha assiste a grade; **Pessoas → Contas de acesso** só abre para o admin. Para dar acesso a uma sala, use **Pessoas → Salas → Membros**; a conta pode estar em várias salas e cai em “sem acesso” se não estiver em nenhuma.
@@ -322,7 +336,7 @@ Pelo terminal, `./admin-reset.sh link ana` e `./admin-reset.sh add beto` imprime
 
 Na mesma lista o admin redefine a senha — o link novo derruba as sessões abertas daquela conta, e o programa dela só volta a publicar digitando a senha nova —, troca o papel entre admin e usuário e exclui a conta. O último admin não sai, e ninguém exclui a própria conta. Sem `users.json` válido, o servidor guarda o arquivo quebrado de lado e cria a lista de novo.
 
-Quem transmite digita no programa o apelido (a conta) e a senha da conta. O site só libera a publicação no caminho igual ao nome da conta, então ninguém publica no lugar de outra pessoa. Conta ainda sem senha não publica.
+Quem transmite digita no programa o apelido (a conta) e a senha da conta. Quem usa o OBS gera a chave de ingestão em **Ajustes → Conta → OBS Studio** e publica com ela, sem usar a senha no OBS. O site só libera a publicação no caminho igual ao nome da conta, então ninguém publica no lugar de outra pessoa. Conta ainda sem senha não publica.
 
 Na atualização de um servidor antigo, o `password.json` vira a senha da primeira conta. A credencial única dos programas antigos foi revogada: só publica quem digitar a conta e a senha dela. Ordem do deploy: site, motor e depois o `.exe` novo com a conta de cada um.
 
@@ -339,7 +353,7 @@ Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto
 
 `X-Forwarded-For` só é aceito quando o pedido chega de um proxy local. Acesso direto na 8097 não escolhe o próprio IP.
 
-O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser `<sala>/<conta>` (ou `<conta>` na principal). A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais. O `.exe` novo usa um token curto de publicação (a senha não vai no `ffmpeg`); o `.exe` antigo com conta ainda publica por RTMP 1935 enquanto essa porta estiver aberta. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, por sala, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
+O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser `<sala>/<conta>` (ou `<conta>` na principal). A publicação por OBS usa a chave de ingestão da conta, conferida em `/api/mtx-auth`; ela não substitui a sessão de quem assiste. A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais. O `.exe` novo usa um token curto de publicação (a senha não vai no `ffmpeg`); o `.exe` antigo com conta ainda publica por RTMP 1935 enquanto essa porta estiver aberta. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, por sala, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
 
 Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
 
@@ -355,6 +369,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **117 testes do site** e **65 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.
