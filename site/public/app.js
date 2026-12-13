@@ -874,6 +874,7 @@ let viewerGuestKind = "";
 let guestTempInvite = null;
 let guestPermInvite = null;
 let guestPicking = false;
+let guestTempRevoked = false;
 let guestPickTimer = 0;
 let guestHoldTimer = 0;
 let guestHoldDone = false;
@@ -1236,7 +1237,7 @@ function closeRoomsSwitch() {
 }
 
 async function maybeEnsureTempInvite() {
-  if (viewerRole === "guest" || guestTempInvite || guestPicking) return;
+  if (viewerRole === "guest" || guestTempInvite || guestPicking || guestTempRevoked) return;
   if (!accessibleRooms.length) return;
   try {
     if (!guestTempInvite) await loadGuestBar();
@@ -1382,6 +1383,7 @@ function showLogin() {
   guestTempInvite = null;
   guestPermInvite = null;
   guestPicking = false;
+  guestTempRevoked = false;
   window.clearTimeout(guestPickTimer);
   window.clearTimeout(guestHoldTimer);
   window.clearTimeout(guestWarnTimer);
@@ -3099,6 +3101,7 @@ guestHours.addEventListener("click", async (event) => {
     const data = await api(roomApi("/api/guest"), { method: "POST", body: JSON.stringify({ hours }) });
     guestTempInvite = data.temporary?.active ? data.temporary : null;
     guestPermInvite = data.permanent?.active ? data.permanent : guestPermInvite;
+    guestTempRevoked = false;
     guestPicking = false;
     paintGuest();
   } catch (error) {
@@ -3124,12 +3127,14 @@ guestRevokeAsk.addEventListener("click", (event) => {
 
 document.querySelector("#guest-revoke-confirm").addEventListener("click", async () => {
   guestRevokeAsk.classList.add("hidden");
+  const kind = guestRevokeKind;
   const data = await api(roomApi("/api/guest/revoke"), {
     method: "POST",
-    body: JSON.stringify({ kind: guestRevokeKind }),
+    body: JSON.stringify({ kind }),
   });
   guestTempInvite = data.temporary?.active ? data.temporary : null;
   guestPermInvite = data.permanent?.active ? data.permanent : null;
+  if (kind === "temporary") guestTempRevoked = true;
   guestPicking = false;
   paintGuest();
 });
