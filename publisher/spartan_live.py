@@ -6365,16 +6365,36 @@ class App(QWidget):
                 background-color: {self.field}; color: {self.fg};
                 border: 1px solid #343434; border-radius: 8px; padding: 0 10px;
             }}
-            QComboBox:focus {{ border: 1px solid {self.accent}; }}
+            QComboBox:focus, QComboBox:on {{
+                border: 1px solid {self.accent}; border-radius: 8px;
+                outline: none;
+            }}
             QComboBox QAbstractItemView {{
                 background-color: {self.field}; color: {self.fg};
                 selection-background-color: {self.accent};
-                border: 1px solid #343434;
+                border: 1px solid #343434; border-radius: 8px;
             }}
             """
         )
         self.room_combo.currentIndexChanged.connect(self._room_changed)
         room_bar.addWidget(self.room_combo, 1)
+        self.room_refresh = QPushButton("↻", room_row)
+        self.room_refresh.setFixedSize(34, 34)
+        self.room_refresh.setToolTip("Atualizar lista de salas")
+        self.room_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.room_refresh.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {self.field}; color: {self.fg};
+                border: 1px solid #343434; border-radius: 8px;
+                font-size: 16px;
+            }}
+            QPushButton:hover {{ border-color: {self.accent}; }}
+            QPushButton:disabled {{ color: {self.muted}; }}
+            """
+        )
+        self.room_refresh.clicked.connect(self._refresh_rooms)
+        room_bar.addWidget(self.room_refresh)
         self.room_row = room_row
         self.room_row.hide()
         self._content_layout.addWidget(room_row)
@@ -7259,6 +7279,8 @@ class App(QWidget):
             self.replay_check.setEnabled(on)
         if hasattr(self, "room_combo"):
             self.room_combo.setEnabled(bool(on and getattr(self, "_account_ok", False) and getattr(self, "_rooms", [])))
+        if hasattr(self, "room_refresh"):
+            self.room_refresh.setEnabled(bool(on and getattr(self, "_account_ok", False) and not self.running))
 
     def _paint_start_button(self):
         if self.running:
@@ -7334,6 +7356,44 @@ class App(QWidget):
             self._room_slug = ""
         self.room_row.setVisible(bool(self._account_ok and self._rooms))
         self.room_combo.setEnabled(bool(self._account_ok and self._rooms and not self.running))
+        if hasattr(self, "room_refresh"):
+            self.room_refresh.setEnabled(bool(self._account_ok and not self.running))
+
+    def _refresh_rooms(self):
+        if not getattr(self, "_account_ok", False) or self.running or getattr(self, "_login_busy", False):
+            return
+        host, _link_room = parse_server(self.host.get())
+        user, password = self._live_creds()
+        if not host or not user or not password:
+            self.set_status("Entre na conta para atualizar as salas.")
+            return
+        if hasattr(self, "room_refresh"):
+            self.room_refresh.setEnabled(False)
+            self.room_refresh.setText("…")
+        self.set_status("Atualizando salas…")
+
+        def worker():
+            result = login_account_full(host, user, password)
+            self.after(0, lambda: self._refresh_rooms_done(result))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _refresh_rooms_done(self, result):
+        if hasattr(self, "room_refresh"):
+            self.room_refresh.setText("↻")
+            self.room_refresh.setEnabled(bool(getattr(self, "_account_ok", False) and not self.running))
+        if not isinstance(result, dict) or result.get("state") != "ok":
+            self.set_status("Não consegui atualizar a lista de salas.")
+            return
+        self._rtmps_host = str(result.get("rtmpsHost") or "").strip()
+        self._rtmps_port = int(result.get("rtmpsPort") or 1936)
+        self._rtmps = bool(self._rtmps_host)
+        rooms = result.get("rooms") if isinstance(result.get("rooms"), list) else []
+        self._populate_rooms(rooms, "")
+        if not rooms:
+            self.set_status("Sua conta não tem acesso a nenhuma sala.")
+            return
+        self.set_status("Lista de salas atualizada.")
 
     def _apply_login_state(self, ok):
         """Logado: somem apelido, senha, servidor e Restreamer; no topo fica Conta."""
@@ -7346,6 +7406,8 @@ class App(QWidget):
             self.room_row.setVisible(bool(self._account_ok and getattr(self, "_rooms", [])))
         if hasattr(self, "room_combo"):
             self.room_combo.setEnabled(bool(self._account_ok and getattr(self, "_rooms", []) and not self.running))
+        if hasattr(self, "room_refresh"):
+            self.room_refresh.setEnabled(bool(self._account_ok and not self.running))
         self._paint_dest_edit()
         button = getattr(self, "account_button", None)
         if button is not None:

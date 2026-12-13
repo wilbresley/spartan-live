@@ -333,8 +333,19 @@
         <ul id="rooms-admin-list" class="rooms-list"></ul>
         <p id="rooms-message" class="users-message hidden" role="status"></p>
         <form id="rooms-create" class="rooms-create">
-          <input id="rooms-name" name="name" maxlength="48" placeholder="Nome da sala" required>
-          <input id="rooms-slug" name="slug" maxlength="32" placeholder="slug (ex.: rpg)" autocapitalize="none" spellcheck="false" required>
+          <div class="rooms-field">
+            <label for="rooms-name">Nome da sala</label>
+            <input id="rooms-name" name="name" maxlength="48" placeholder="Ex.: Sala de RPG" required>
+          </div>
+          <div class="rooms-field">
+            <label for="rooms-slug">Endereço no link</label>
+            <div class="rooms-slug-box">
+              <span id="rooms-slug-host">spartanlive.bresley.win/</span>
+              <input id="rooms-slug" name="slug" maxlength="32" placeholder="rpg" autocapitalize="none" spellcheck="false" required>
+            </div>
+          </div>
+          <p class="rooms-help">É o final do link. Use letras minúsculas, números, _ ou -. Ex.: <strong>rpg</strong>, <strong>jogos-sexta</strong>. Não muda depois.</p>
+          <p class="rooms-preview">Link: <code id="rooms-link-preview">https://spartanlive.bresley.win/</code></p>
           <button type="submit">Criar sala</button>
         </form>
       </div>

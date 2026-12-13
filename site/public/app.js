@@ -218,7 +218,6 @@ function openMobileSettings() {
   closeMobileDrawer();
   mSettings?.classList.remove("hidden");
   paintMobileSettings();
-  void maybeEnsureTempInvite();
 }
 
 function closeMobileSettings() {
@@ -234,7 +233,6 @@ function openPcSettings() {
   mSettings?.classList.remove("hidden");
   requestAnimationFrame(() => mSettings?.classList.add("is-open"));
   paintMobileSettings();
-  void maybeEnsureTempInvite();
 }
 
 function pinMobileFrame() {
@@ -874,7 +872,6 @@ let viewerGuestKind = "";
 let guestTempInvite = null;
 let guestPermInvite = null;
 let guestPicking = false;
-let guestTempRevoked = false;
 let guestPickTimer = 0;
 let guestHoldTimer = 0;
 let guestHoldDone = false;
@@ -1236,23 +1233,6 @@ function closeRoomsSwitch() {
   roomsSwitchPop?.classList.add("hidden");
 }
 
-async function maybeEnsureTempInvite() {
-  if (viewerRole === "guest" || guestTempInvite || guestPicking || guestTempRevoked) return;
-  if (!accessibleRooms.length) return;
-  try {
-    if (!guestTempInvite) await loadGuestBar();
-    if (guestTempInvite) return;
-    await api(roomApi("/api/guest"), {
-      method: "POST",
-      body: JSON.stringify({ hours: 24 }),
-    });
-    await loadGuestBar();
-    showGuestWarn("Novo link de 24h gerado.");
-  } catch (error) {
-    if (error.status === 409) await loadGuestBar();
-  }
-}
-
 async function boot() {
   hideRoomViews();
   let me;
@@ -1383,7 +1363,6 @@ function showLogin() {
   guestTempInvite = null;
   guestPermInvite = null;
   guestPicking = false;
-  guestTempRevoked = false;
   window.clearTimeout(guestPickTimer);
   window.clearTimeout(guestHoldTimer);
   window.clearTimeout(guestWarnTimer);
@@ -3101,7 +3080,6 @@ guestHours.addEventListener("click", async (event) => {
     const data = await api(roomApi("/api/guest"), { method: "POST", body: JSON.stringify({ hours }) });
     guestTempInvite = data.temporary?.active ? data.temporary : null;
     guestPermInvite = data.permanent?.active ? data.permanent : guestPermInvite;
-    guestTempRevoked = false;
     guestPicking = false;
     paintGuest();
   } catch (error) {
@@ -3134,7 +3112,6 @@ document.querySelector("#guest-revoke-confirm").addEventListener("click", async 
   });
   guestTempInvite = data.temporary?.active ? data.temporary : null;
   guestPermInvite = data.permanent?.active ? data.permanent : null;
-  if (kind === "temporary") guestTempRevoked = true;
   guestPicking = false;
   paintGuest();
 });
@@ -3408,6 +3385,8 @@ const roomsAdminActions = document.querySelector("#rooms-admin-actions");
 const roomsMembers = document.querySelector("#rooms-members");
 const roomsMembersList = document.querySelector("#rooms-members-list");
 const roomsMembersTitle = document.querySelector("#rooms-members-title");
+const roomsSlugHost = document.querySelector("#rooms-slug-host");
+const roomsLinkPreview = document.querySelector("#rooms-link-preview");
 let roomsAdminCache = [];
 let roomsMemberRoom = null;
 let roomsMemberDraft = new Map();
@@ -3418,6 +3397,20 @@ function sayRooms(text) {
   roomsMessage.textContent = text || "";
   roomsMessage.classList.toggle("hidden", !text);
 }
+
+function updateRoomsPreview() {
+  if (roomsSlugHost) roomsSlugHost.textContent = `${location.host}/`;
+  if (roomsLinkPreview) {
+    const slug = roomsSlugInput?.value?.trim().toLowerCase() || "";
+    roomsLinkPreview.textContent = `${location.origin}/${slug}`;
+  }
+}
+
+roomsSlugInput?.addEventListener("input", () => {
+  roomsSlugInput.value = roomsSlugInput.value.toLowerCase().replace(/\s+/g, "-");
+  updateRoomsPreview();
+});
+updateRoomsPreview();
 
 async function loadAdminRooms() {
   const data = await api("/api/admin/rooms");
@@ -3506,6 +3499,7 @@ async function openRoomsAdmin() {
   roomsMemberRoom = null;
   sayRooms("");
   roomsCreateForm?.reset();
+  updateRoomsPreview();
   try {
     await loadAdminRooms();
   } catch (error) {
@@ -3540,8 +3534,17 @@ async function openRoomMembers(room) {
     const item = document.createElement("li");
     item.className = "rooms-member";
     const label = document.createElement("label");
+    const name = document.createElement("span");
+    name.className = "rooms-member-name";
+    name.textContent = user.user;
+    const role = document.createElement("em");
+    role.className = "rooms-member-role";
+    role.textContent = roleLabel(user.role);
+    name.append(role);
     const box = document.createElement("input");
     box.type = "checkbox";
+    box.className = "rooms-member-check";
+    box.setAttribute("aria-label", `${user.user} — ${roleLabel(user.role)}`);
     box.checked = roomsMemberDraft.get(user.user)?.has(room.id) || false;
     box.addEventListener("change", () => {
       const set = roomsMemberDraft.get(user.user) || new Set();
@@ -3549,9 +3552,7 @@ async function openRoomMembers(room) {
       else set.delete(room.id);
       roomsMemberDraft.set(user.user, set);
     });
-    const text = document.createElement("span");
-    text.textContent = `${user.user} · ${roleLabel(user.role)}`;
-    label.append(box, text);
+    label.append(name, box);
     item.append(label);
     roomsMembersList.append(item);
   }
@@ -3594,12 +3595,17 @@ roomsCreateForm?.addEventListener("submit", async (event) => {
   const name = roomsNameInput?.value?.trim() || "";
   const slug = roomsSlugInput?.value?.trim().toLowerCase() || "";
   if (!name || !slug) {
-    sayRooms("Preencha o nome e o slug.");
+    sayRooms("Preencha o nome e o endereço no link.");
+    return;
+  }
+  if (!/^[a-z0-9_-]{2,32}$/.test(slug)) {
+    sayRooms("O endereço no link deve ter 2 a 32 caracteres: letras minúsculas, números, _ ou -. Ex.: rpg, jogos-sexta.");
     return;
   }
   try {
     await api("/api/admin/rooms", { method: "POST", body: JSON.stringify({ name, slug }) });
     roomsCreateForm.reset();
+    updateRoomsPreview();
     await loadAdminRooms();
     sayRooms("Sala criada.");
   } catch (error) {

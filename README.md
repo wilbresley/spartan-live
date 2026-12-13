@@ -231,9 +231,11 @@ A sala principal é `/`. O admin cria as demais em **Ajustes → Pessoas → Sal
 
 Ao entrar: **0 salas** mostra “sem acesso”; **1** entra direto; **2+** mostra o seletor. Dentro do app, a linha **Salas** em Ajustes troca de sala; a sala atual fica desativada. A principal, quando escolhida no seletor, usa `/?sala=principal`.
 
-Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **permanente**. O temporário vencido não volta: quando a área de convites é aberta, o site gera um novo de 24h pronto para copiar. O link continua `/v/<código>`, cai na sala dona e não serve para outra. O convidado só vê as lives cujo transmissor marcou o tipo de convite no programa.
+Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **permanente**. O temporário vencido não volta: clique em **Gerar link** e escolha 24h (ou 3/6/12h); nada é criado ao abrir Ajustes ou esperar. O link continua `/v/<código>`, cai na sala dona e não serve para outra. O convidado só vê as lives cujo transmissor marcou o tipo de convite no programa.
 
-O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
+No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/acento) e **Endereço no link** é o final da URL (`spartanlive.bresley.win/rpg`): minúsculas, números, `_` e `-`, 2 a 32 caracteres. O formulário mostra o link final antes de criar.
+
+O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). O botão **↻** ao lado do seletor atualiza a lista sem fechar o programa. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
 
 ## RTMPS (transmitir de fora)
 

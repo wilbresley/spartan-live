@@ -1594,6 +1594,36 @@ class PublisherTests(unittest.TestCase):
         finally:
             app.destroy()
 
+    def test_atualizar_salas_repopula_sem_fechar_o_programa(self):
+        self._hide_settings()
+        app = App()
+        try:
+            app.nick.set("bresley")
+            app.password.set("senha-do-bresley")
+            app.host.set("192.168.100.16")
+            app._account_ok = True
+            app._populate_rooms(
+                [{"id": "principal", "slug": "", "name": "Sala principal"}],
+                "",
+            )
+            self.assertEqual(app.room_combo.count(), 1)
+            app._refresh_rooms_done({
+                "state": "ok",
+                "rtmpsHost": "",
+                "rtmpsPort": 1936,
+                "rooms": [
+                    {"id": "principal", "slug": "", "name": "Sala principal"},
+                    {"id": "rpg", "slug": "rpg", "name": "RPG"},
+                ],
+            })
+            app.update()
+            self.assertEqual(app.room_combo.count(), 2)
+            values = [app.room_combo.itemData(i) for i in range(app.room_combo.count())]
+            self.assertIn("rpg", values)
+            self.assertEqual(app.room_refresh.text(), "↻")
+        finally:
+            app.destroy()
+
     def test_entrar_recusado_mantem_campos(self):
         self._hide_settings()
         app = App()
