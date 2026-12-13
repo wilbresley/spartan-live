@@ -1691,31 +1691,35 @@ async function handleMtxAuth(req, res, url) {
     // <sala>/<apelido> manda na conta e na sala.
     try {
       const parsed = splitStreamPath(body.path, readRoomsStore());
-      if (parsed && ingestToken) {
-        const obsUser = findUserByObsKey(readUsersStore(), ingestToken);
-        allowed = Boolean(
-          obsUser
-          && publishTargetOk(obsUser.user, parsed.nick)
-          && (obsUser.role === ROLE_ADMIN || userInRoom(obsUser, parsed.room.id)),
-        );
-      } else if (parsed) {
-        const token = verifyPublishToken(password);
-        if (token) {
+      if (parsed) {
+        const obsUser = ingestToken ? findUserByObsKey(readUsersStore(), ingestToken) : null;
+        if (obsUser) {
           allowed = Boolean(
-            normalizeUserName(user) === token.user.user
-            && token.room.id === parsed.room.id
-            && publishTargetOk(user, parsed.nick)
-            && (token.user.role === ROLE_ADMIN || userInRoom(token.user, parsed.room.id)),
+            publishTargetOk(obsUser.user, parsed.nick)
+            && (obsUser.role === ROLE_ADMIN || userInRoom(obsUser, parsed.room.id)),
           );
         } else {
-          const users = readUsersStore();
-          const account = findUser(users, normalizeUserName(user));
-          allowed = Boolean(
-            account
-            && publishTargetOk(user, parsed.nick)
-            && (account.role === ROLE_ADMIN || userInRoom(account, parsed.room.id))
-            && userCanPublish(users, account.user, password),
-          );
+          // O MediaMTX devolve o `pass` do RTMP também no campo `token`. Por isso a
+          // chave OBS tem que ser só a primeira tentativa: se não casar, o fluxo do
+          // .exe (token curto e depois senha) continua valendo.
+          const token = verifyPublishToken(password);
+          if (token) {
+            allowed = Boolean(
+              normalizeUserName(user) === token.user.user
+              && token.room.id === parsed.room.id
+              && publishTargetOk(user, parsed.nick)
+              && (token.user.role === ROLE_ADMIN || userInRoom(token.user, parsed.room.id)),
+            );
+          } else {
+            const users = readUsersStore();
+            const account = findUser(users, normalizeUserName(user));
+            allowed = Boolean(
+              account
+              && publishTargetOk(user, parsed.nick)
+              && (account.role === ROLE_ADMIN || userInRoom(account, parsed.room.id))
+              && userCanPublish(users, account.user, password),
+            );
+          }
         }
       }
     } catch {

@@ -39,6 +39,17 @@
 - No servidor, `.env` e `motor/mediamtx.yml` ficaram com permissão `600`. O
   `publisher/publish.json` não existe nessa instalação e não é necessário para o site.
 
+### Hotfix — autenticação do `.exe` após o OBS
+
+- O MediaMTX preenche `token` com o `pass` do RTMP. O ramo novo de OBS passou a tratar
+  esse valor como chave OBS e não caía no token curto do `.exe`, recusando toda
+  publicação com token.
+- `handleMtxAuth` agora tenta a chave OBS e, se não casar, segue para o token curto e
+  depois para a senha. Corrige LAN e internet sem `.exe` novo e sem reiniciar o motor.
+- Teste de regressão envia o mesmo token em `password` e `token`, simulando o MediaMTX.
+- O aviso “A tela mudou” no programa é apenas o texto genérico de `error closing file`;
+  o erro real era `authentication failed` e não havia problema de captura.
+
 ## 13/12/2026 — Salas por URL, RTMPS e ajustes de experiência
 
 ### Salas e permissões

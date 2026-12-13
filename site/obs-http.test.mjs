@@ -151,6 +151,24 @@ test("conta gera chave, recebe as duas opções e publica no próprio nome", asy
     });
     assert.equal(ok.status, 200);
 
+    // O MediaMTX manda o `pass` do RTMP também no campo `token`. O fluxo do .exe
+    // (token curto) precisa continuar funcionando quando isso acontece.
+    const publishToken = await ask(server, {
+      method: "POST",
+      target: "/api/publisher/publish-token",
+      body: JSON.stringify({ user: "ana", password: "senha-da-ana", room: "principal" }),
+    });
+    assert.equal(publishToken.status, 200);
+    assert.match(publishToken.json.token, /^p1\./);
+    const duplicateToken = await mtxAuth(server, {
+      action: "publish",
+      path: "ana",
+      user: "ana",
+      password: publishToken.json.token,
+      token: publishToken.json.token,
+    });
+    assert.equal(duplicateToken.status, 200, "token do .exe repetido no campo token");
+
     const namedOk = await mtxAuth(server, {
       action: "publish",
       path: "rpg/ana",
