@@ -2605,8 +2605,9 @@ async function playAllLives() {
     peer.resume?.();
   }
   refreshGrid();
-  mSettings?.classList.add("hidden");
-  mSettings?.classList.remove("is-open");
+  // Fecha o painel e tambem a esmaecida (#pc-shade); sem isso a tela fica
+  // escurecida ate um clique extra.
+  closeMobileSettings();
 }
 
 async function changePassword(form, errorEl) {
