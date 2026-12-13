@@ -2161,7 +2161,6 @@ function addStream(stream) {
   const offlineNote = document.createElement("div");
   offlineNote.className = "offline-note";
   offlineNote.textContent = "Offline. Aguardando a reconexão.";
-  peer.offlineNote = offlineNote;
   const switchNote = document.createElement("div");
   switchNote.className = "switch-note";
   switchNote.textContent = "Trocando tela!";
@@ -2181,6 +2180,7 @@ function addStream(stream) {
   poster.addEventListener("error", () => poster.classList.add("is-empty"));
   const peer = {
     el, hidden: false, mode: "live", sourceBuffer: null, pending: [], archiveUrl: "",
+    offlineNote,
     queueAppend() {}, stop() {}, video, hls: null, feeder, userPaused: false,
     offline: false, offlineAt: 0, switching: false, lastTime: 0, lastMove: Date.now(), moves: 0,
     highTime: 0, glitchAt: 0,
