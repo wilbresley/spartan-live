@@ -8253,6 +8253,8 @@ class App(QWidget):
             return
         if secret:
             text = text.replace(secret, "******")
+        # O token de publicação também não pode cair no log do ffmpeg.
+        text = re.sub(r"(pass=)[^&\s]+", r"\1******", text)
         if "Non-monotonic DTS" in text or text.startswith("frame="):
             return
         lowered = text.lower()
