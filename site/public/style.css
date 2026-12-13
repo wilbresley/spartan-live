@@ -739,6 +739,153 @@ body.header-compact .settings-pop {
 
 #users-pop.hidden { display: none; }
 
+#obs-pop {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+#obs-pop.hidden { display: none; }
+
+.obs-card {
+  width: min(560px, 100%);
+  overflow: auto;
+}
+
+.obs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.obs-field select {
+  height: 36px;
+  padding: 0 10px;
+  color: var(--text);
+  background: #101010;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.obs-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.obs-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #101010;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.obs-preset-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.obs-preset-field {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.obs-preset-field span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.obs-preset-field input {
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.obs-preset-field button,
+.obs-actions button,
+.obs-share button,
+#obs-stop {
+  height: 32px;
+  padding: 0 10px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.obs-preset-field button:hover,
+.obs-actions button:hover,
+.obs-share button:hover,
+#obs-stop:hover {
+  border-color: var(--accent);
+}
+
+.obs-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.obs-actions #obs-generate {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent-2);
+  font-weight: 700;
+}
+
+.obs-share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: #101010;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.obs-share label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+
+.obs-warning {
+  margin: 0;
+  color: #f0c36d;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.obs-warning.hidden,
+.obs-share.hidden,
+#obs-revoke.hidden,
+#obs-stop.hidden {
+  display: none;
+}
+
 .users-card {
   width: min(520px, 100%);
   max-height: min(90dvh, 680px);

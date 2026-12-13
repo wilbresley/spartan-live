@@ -14,6 +14,7 @@ import {
   deleteUser,
   findFirstAccess,
   findUser,
+  findUserByObsKey,
   firstAccessPath,
   loadUsers,
   normalizeUserName,
@@ -21,8 +22,10 @@ import {
   publishAllowed as userCanPublish,
   redeemFirstAccess,
   resetUserPassword,
+  revokeUserObsKey,
   sanitizeRoomIds,
   saveUsers,
+  setUserObsKey,
   setUserPassword,
   setUserRooms,
   userInRoom,
@@ -1679,14 +1682,23 @@ async function handleMtxAuth(req, res, url) {
   const action = String(body.action || "");
   const user = String(body.user || "");
   const password = String(body.password || "");
+  const ingestToken = String(body.token || "");
   let allowed = false;
 
   if (action === "publish") {
-    // Primeiro tenta o token curto (novo .exe); se não for, cai na senha do
-    // .exe antigo. O caminho <sala>/<apelido> manda na conta e na sala.
+    // Primeiro tenta a chave de OBS (token na query) e, se não for, o token curto
+    // do .exe novo; por último, a senha do .exe antigo. O caminho
+    // <sala>/<apelido> manda na conta e na sala.
     try {
       const parsed = splitStreamPath(body.path, readRoomsStore());
-      if (parsed) {
+      if (parsed && ingestToken) {
+        const obsUser = findUserByObsKey(readUsersStore(), ingestToken);
+        allowed = Boolean(
+          obsUser
+          && publishTargetOk(obsUser.user, parsed.nick)
+          && (obsUser.role === ROLE_ADMIN || userInRoom(obsUser, parsed.room.id)),
+        );
+      } else if (parsed) {
         const token = verifyPublishToken(password);
         if (token) {
           allowed = Boolean(
@@ -1727,6 +1739,166 @@ async function handleMtxAuth(req, res, url) {
   }
   mtxFails.delete(ip);
   sendJson(res, 200, { ok: true, user: action === "publish" ? normalizeUserName(user) : user });
+}
+
+function obsRequestHost(req) {
+  const raw = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  return raw.replace(/:\d+$/, "");
+}
+
+function obsHostIsPrivate(host) {
+  const text = String(host || "").toLowerCase();
+  return !text || text === "localhost" || !text.includes(".") || isPrivateClientAddress(text);
+}
+
+function obsPresetEntries(room, account, key, scheme, host, port) {
+  const path = streamPath(room, account.user);
+  const base = `${scheme}://${host}:${port}/${path}`;
+  return [
+    {
+      roomId: room.id,
+      name: room.name,
+      scheme,
+      label: "Servidor com token (recomendado)",
+      server: `${base}?token=${key}`,
+      streamKey: "",
+    },
+    {
+      roomId: room.id,
+      name: room.name,
+      scheme,
+      label: "Chave separada (compatibilidade)",
+      server: `${base}?token=`,
+      streamKey: key,
+    },
+  ];
+}
+
+function obsPresets(account, rooms, key, req) {
+  const host = obsRequestHost(req);
+  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
+  const publicHost = rtmpsHost || (obsHostIsPrivate(host) ? "" : host);
+  const out = [];
+  for (const room of rooms) {
+    if (publicHost) out.push(...obsPresetEntries(room, account, key, "rtmps", publicHost, rtmpsPort));
+    if (host && obsHostIsPrivate(host)) out.push(...obsPresetEntries(room, account, key, "rtmp", host, 1935));
+  }
+  return out;
+}
+
+async function handleObs(req, res, pathname) {
+  const session = openSession(req).session;
+  if (!session || session.role === "guest") {
+    sendJson(res, 401, { error: "sem sessao" });
+    return;
+  }
+  const account = sessionUser(session.u);
+  if (!account || !account.hash || account.mustChange) {
+    sendJson(res, 403, { error: "Troque a senha antes de usar o OBS.", mustChange: true });
+    return;
+  }
+  const roomsStore = readRoomsStore();
+  const rooms = roomsForSession(session, roomsStore);
+  const host = obsRequestHost(req);
+  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim() || (obsHostIsPrivate(host) ? "" : host);
+  const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
+
+  if (req.method === "GET" && pathname === "/api/obs") {
+    let live = new Set();
+    try {
+      live = new Set((await listAllStreams()).map((stream) => stream.fullPath));
+    } catch {
+      /* motor fora: o status de live fica falso */
+    }
+    sendJson(res, 200, {
+      hasKey: Boolean(account.obs?.hash),
+      keyAt: Number(account.obs?.at) || 0,
+      rooms: rooms.map((room) => {
+        const fullPath = streamPath(room, account.user);
+        const flags = shareFlags(fullPath);
+        return {
+          ...room,
+          live: live.has(fullPath),
+          guestsTemp: flags.guestsTemp,
+          guestsPerm: flags.guestsPerm,
+        };
+      }),
+      rtmpsHost,
+      rtmpsPort,
+      rtmpPort: 1935,
+    });
+    return;
+  }
+
+  if (req.method !== "POST") {
+    sendJson(res, 405, { error: "metodo invalido" });
+    return;
+  }
+
+  const body = await readJson(req);
+
+  if (pathname === "/api/obs/key") {
+    const made = setUserObsKey(readUsersStore(), account.user);
+    if (made.error) {
+      sendJson(res, made.status || 400, { error: made.error });
+      return;
+    }
+    writeUsersStore(made.store);
+    const presets = obsPresets(made.user, roomsForSession(session, roomsStore), made.key, req);
+    sendJson(res, 200, {
+      key: made.key,
+      keyAt: Number(made.user.obs?.at) || 0,
+      presets,
+    });
+    return;
+  }
+
+  if (pathname === "/api/obs/revoke") {
+    const revoked = revokeUserObsKey(readUsersStore(), account.user);
+    if (revoked.error) {
+      sendJson(res, revoked.status || 400, { error: revoked.error });
+      return;
+    }
+    writeUsersStore(revoked.store);
+    try {
+      const live = await listAllStreams();
+      for (const stream of live) {
+        if (stream.name === account.user) await kickPath(stream.fullPath);
+      }
+    } catch {
+      /* motor fora: a chave já foi revogada */
+    }
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === "/api/obs/share" || pathname === "/api/obs/stop") {
+    const room = body.room ? resolveRoomInput(body.room, roomsStore, true) : findRoomById(roomsStore, PRINCIPAL_ID);
+    if (!room || !roomAllows(session, room)) {
+      sendJson(res, 403, { error: "sem acesso a esta sala" });
+      return;
+    }
+    const fullPath = streamPath(room, account.user);
+    if (pathname === "/api/obs/share") {
+      rememberShare(fullPath, asFlag(body.guestsTemp), asFlag(body.guestsPerm));
+      const flags = shareFlags(fullPath);
+      sendJson(res, 200, {
+        ok: true,
+        guestsTemp: flags.guestsTemp,
+        guestsPerm: flags.guestsPerm,
+      });
+      return;
+    }
+    const at = Date.now();
+    stoppedUntil.set(fullPath, { at, until: at + 2 * 60 * 1000 });
+    deleteThumb(fullPath);
+    await kickPath(fullPath);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  sendJson(res, 404, { error: "nao encontrado" });
 }
 
 // Liveness usado pelo healthcheck do docker-compose: o código de status é do
@@ -1836,6 +2008,11 @@ async function handle(req, res) {
   // O motor chama esta rota (authMethod: http). Fora do segredo não responde nada.
   if (req.method === "POST" && pathname === "/api/mtx-auth") {
     await handleMtxAuth(req, res, url);
+    return;
+  }
+
+  if (pathname === "/api/obs" || pathname.startsWith("/api/obs/")) {
+    await handleObs(req, res, pathname);
     return;
   }
 

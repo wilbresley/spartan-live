@@ -12,13 +12,18 @@ import {
   deleteUser,
   emptyStore,
   findFirstAccess,
+  findUserByObsKey,
   firstAccessPath,
+  hashObsKey,
   loadUsers,
+  normalizeStore,
   publicUser,
   publishAllowed,
   redeemFirstAccess,
   resetUserPassword,
+  revokeUserObsKey,
   saveUsers,
+  setUserObsKey,
   setUserPassword,
   userStamp,
   validUserName,
@@ -228,5 +233,51 @@ test("a marca do usuário muda quando ele troca a senha", () => {
   assert.equal(first.length, 16);
   assert.notEqual(first, second);
   assert.equal(userStamp(null), "");
+});
+
+test("chave OBS é sorteada, guardada só em hash e revogável", () => {
+  const store = storeWithAdmin();
+  const made = setUserObsKey(store, "spartan", 5_000);
+  assert.equal(made.error, undefined);
+  assert.match(made.key, /^[\w-]{40,}$/);
+  assert.equal(made.user.obs.hash, hashObsKey(made.key));
+  assert.notEqual(made.user.obs.hash, made.key);
+  assert.equal(findUserByObsKey(store, made.key)?.user, "spartan");
+  assert.equal(findUserByObsKey(store, "chave-errada"), null);
+
+  const pub = publicUser(made.user);
+  assert.equal(pub.hasObsKey, true);
+  assert.equal(pub.obsKeyAt, 5_000);
+  assert.equal("obs" in pub, false);
+  assert.equal(pub.obs?.hash, undefined);
+
+  revokeUserObsKey(store, "spartan");
+  assert.equal(findUserByObsKey(store, made.key), null);
+  assert.equal(publicUser(made.user).hasObsKey, false);
+});
+
+test("chave OBS exige senha e o reset de senha revoga a chave", () => {
+  const store = storeWithAdmin();
+  const fresh = createUser(store, "ana", { now: 1_000 });
+  assert.equal(setUserObsKey(store, "ana", 2_000).error !== undefined, true);
+
+  setUserPassword(store, "ana", "senha-da-ana", 3_000);
+  const made = setUserObsKey(store, "ana", 4_000);
+  assert.equal(findUserByObsKey(store, made.key)?.user, "ana");
+
+  resetUserPassword(store, "ana", { now: 5_000 });
+  assert.equal(findUserByObsKey(store, made.key), null);
+  assert.equal(publicUser(fresh.user).hasObsKey, false);
+});
+
+test("normalizeStore preserva a chave OBS válida e ignora hash inválido", () => {
+  const store = storeWithAdmin();
+  const made = setUserObsKey(store, "spartan", 5_000);
+  const normalized = normalizeStore(JSON.parse(JSON.stringify(store)));
+  assert.equal(normalized.users[0].obs.hash, hashObsKey(made.key));
+
+  store.users[0].obs.hash = "curto";
+  const ignored = normalizeStore(JSON.parse(JSON.stringify(store)));
+  assert.equal(ignored.users[0].obs, undefined);
 });
 

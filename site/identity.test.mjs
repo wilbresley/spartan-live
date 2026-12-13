@@ -6,10 +6,10 @@ import { capitalizeName, identityLabel } from "./public/identity-label.mjs";
 
 test("conta admin aparece como Admin e conta comum com a primeira letra maiúscula", () => {
   assert.equal(identityLabel({ role: "admin", user: "spartan" }), "Admin");
-  assert.equal(identityLabel({ role: "user", user: "bresley" }), "Bresley");
+  assert.equal(identityLabel({ role: "user", user: "ana" }), "Ana");
   assert.equal(identityLabel({ role: "user", user: "  ana_2  " }), "Ana_2");
   assert.equal(identityLabel({ role: "user", user: "" }), "");
-  assert.equal(identityLabel({ role: "", user: "bresley" }), "");
+  assert.equal(identityLabel({ role: "", user: "ana" }), "");
   assert.equal(identityLabel(null), "");
   assert.equal(capitalizeName(""), "");
 });

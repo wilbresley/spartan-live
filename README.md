@@ -1,6 +1,6 @@
 # Spartan Live
 
-Transmissão de tela no próprio servidor. Um programa Windows publica o monitor por RTMPS (ou RTMP na LAN/transição). O site autentica quem assiste e entrega HLS de baixa latência. O servidor não recodifica e não grava. No PC, a caixa Guardar 10 min pode manter só o rolo recente.
+Transmissão de tela no próprio servidor. Um programa Windows publica o monitor por RTMPS (ou RTMP na LAN/transição). O site autentica quem assiste e entrega HLS de baixa latência. O servidor não recodifica e não grava. No PC, a caixa Guardar 10 min pode manter só o rolo recente. O OBS Studio também pode publicar no mesmo motor, com uma chave de ingestão por conta.
 
 O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120 segmentos de 1 segundo, montados com partes de 100 ms.
 
@@ -60,7 +60,7 @@ docker compose up -d --build spartan-live-site
 Se a pasta do servidor foi copiada do PC em vez de clonada, não existe `.git` e o `git pull` responde `not a git repository`. Uma vez só, transforma a pasta em clone mantendo o que é local:
 
 ```sh
-cd /home/bresley/docker/spartan-live
+cd /home/usuario/docker/spartan-live
 git init -b main
 git remote add origin https://github.com/wilbresley/spartan-live.git
 git fetch origin
@@ -233,7 +233,7 @@ Ao entrar: **0 salas** mostra “sem acesso”; **1** entra direto; **2+** mostr
 
 Cada sala tem um convite **temporário** (24h padrão; também 3/6/12h) e um **permanente**. O temporário vencido não volta: clique em **Gerar link** e escolha 24h (ou 3/6/12h); nada é criado ao abrir Ajustes ou esperar. O link continua `/v/<código>`, cai na sala dona e não serve para outra. O convidado só vê as lives cujo transmissor marcou o tipo de convite no programa.
 
-No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/acento) e **Endereço no link** é o final da URL (`spartanlive.bresley.win/rpg`): minúsculas, números, `_` e `-`, 2 a 32 caracteres. O formulário mostra o link final antes de criar.
+No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/acento) e **Endereço no link** é o final da URL (`spartanlive.example.com/rpg`): minúsculas, números, `_` e `-`, 2 a 32 caracteres. O formulário mostra o link final antes de criar.
 
 O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). A lista mostra **só o nome** da sala; o slug só aparece se duas salas tiverem exatamente o mesmo nome. O seletor abre a lista **abaixo** do campo, no mesmo padrão de Tela/Som/Qualidade, e o botão **↻** ao lado atualiza a lista sem fechar o programa. Se a sala escolhida deixou de estar liberada, o Transmitir avisa e não abre o `ffmpeg`; use o ↻ para atualizar. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
 
@@ -243,13 +243,72 @@ No menu **Lives** de Ajustes (antes “Imagem”), **Reproduzir todas** abre na 
 
 Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 continua aberta para eles assistirem; a 1935 fica só durante a transição do `.exe` antigo.
 
-- `.env`: `RTMPS_HOST=spartanlive.bresley.win` e `RTMPS_PORT=1936`.
+- `.env`: `RTMPS_HOST=spartanlive.example.com` e `RTMPS_PORT=1936`.
 - O motor monta o volume `npm_letsencrypt` e usa `rtmpEncryption: optional` (ou `strict` depois), `rtmpsAddress: :1936` e `rtmpServerKey`/`rtmpServerCert` do certificado do NPM (o `npm-N` mostrado no painel; hoje `npm-3`).
 - Libere **TCP 1936** no firewall e no port-forward do roteador. A 1935 fecha para a internet quando todos os transmissores estiverem no `.exe` novo.
 - O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`.
-- No PC da própria LAN, use `192.168.100.16` no campo Servidor: o site devolve RTMP local com token, então a 1935 pode ficar fechada para fora sem derrubar você. O domínio público é para quem transmite de fora (RTMPS).
+- No PC da própria LAN, use `192.168.1.10` no campo Servidor: o site devolve RTMP local com token, então a 1935 pode ficar fechada para fora sem derrubar você. O domínio público é para quem transmite de fora (RTMPS).
 - O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
-- O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.bresley.win:1936`.
+- O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.example.com:1936`.
+
+## OBS Studio
+
+O OBS pode publicar no mesmo motor do `.exe`, sem recodificação no servidor. Cada conta
+com senha gera a própria chave em **Ajustes → Conta → OBS Studio**. O admin não precisa
+entregar chave: ele controla quem publica ao criar a conta e liberar a sala. Redefinir a
+senha de uma conta revoga a chave OBS dela.
+
+Ao gerar a chave, o site mostra duas opções prontas com a mesma chave, para não precisar
+editar URL:
+
+1. **Servidor com token (recomendada):** Servidor =
+   `rtmps://spartanlive.example.com:1936/sala/conta?token=CHAVE`; Chave de transmissão
+   vazia.
+2. **Chave separada (compatibilidade):** Servidor =
+   `rtmps://spartanlive.example.com:1936/sala/conta?token=`; Chave de transmissão =
+   `CHAVE`.
+
+Na sala principal, o caminho é só `conta`; nas salas nomeadas é `sala/conta`. Em LAN,
+as mesmas opções aparecem com `rtmp://192.168.1.10:1935/...`; use RTMPS para quem
+transmite de fora. A chave só publica no nome da própria conta e nas salas que ela já
+pode usar; não é a senha do site.
+
+Configuração no OBS:
+
+- **Configurações → Transmissão:** Serviço `Personalizado`; cole uma das duas opções
+  acima. Se a versão do OBS recusar a chave vazia, use a opção 2.
+- **Saída → Transmissão:** modo Avançado; encoder H.264 (NVENC/AMF/QSV ou `x264`);
+  CBR; **keyframe 1 s** (no máximo 2 s); **B-frames 0**; preset de qualidade ou
+  `veryfast`; sem multitrack/simulcast e sem HEVC/AV1.
+- **Vídeo:** canvas 1920×1080 ou a resolução do monitor; saída 1080p ou 720p; 60 ou
+  30 fps; NV12, Rec. 709, faixa Partial.
+- **Áudio:** 48 kHz, estéreo, AAC 160 kbps, uma faixa (Track 1). Pode ser só o som do
+  PC, só o microfone ou a mistura dos dois, decidida no OBS.
+- **Rede:** cabo quando possível; upload de pelo menos 1,5× o bitrate; reconexão
+  automática ligada.
+
+| Qualidade | Resolução/FPS | Bitrate | Keyframe |
+| --- | --- | ---: | ---: |
+| Alta | 1080p 60 | 10 Mbps | 1 s |
+| Alta | 1080p 30 | 6 Mbps | 1 s |
+| Média | 720p 60 | 8 Mbps | 1 s |
+| Média | 720p 30 | 5 Mbps | 1 s |
+| Leve | 480p 30 | 1,5 Mbps | 1 s |
+
+O OBS é dono das cenas, fontes, transições, overlays, filtros, mixagem, canais de áudio
+e gravação local. O servidor só autentica, recebe, roteia e empacota em HLS; não
+recodifica, não remixa as faixas e não corrige sincronia. Se uma fonte atrasar, o ajuste
+é o **Sync Offset** do OBS.
+
+Limitações do OBS nesta versão: não há miniatura automática, aviso de troca de qualidade
+nem sinal de “Live encerrada” imediato ao parar; parar pelo OBS entra no fluxo de
+reconexão de 90 s. O botão **Encerrar live** no site encerra na hora. Uma conta publica
+uma live por vez; OBS e `.exe` ao mesmo tempo na mesma conta se derrubam.
+
+A chave vale como senha de publicação: quem a tiver pode transmitir como aquela conta nas
+salas permitidas e derrubar a live dela. Trate como senha, não mostre em prints e use
+**Revogar chave** se vazar. O tráfego de fora é RTMPS; a 1935 sem criptografia fica só
+na LAN.
 
 ## Contas
 
@@ -259,7 +318,7 @@ O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsc
 
 Ao lado dele, **Copiar mensagem** copia esse mesmo link dentro de um texto pronto para WhatsApp: na conta nova, explica o que é o site, o login, o prazo do link e que quem também for transmitir baixa o `SpartanLive.exe` dentro do site; no link novo de quem perdeu a senha, avisa que a senha antiga parou de valer e que as sessões abertas caíram. Quem só assiste continua entrando por link de convite (`/v/...`), que não abre transmissão.
 
-Pelo terminal, `./admin-reset.sh link ana` e `./admin-reset.sh add beto` imprimem a mesma ideia em duas linhas. Com `SITE_URL=https://spartanlive.bresley.win` no `.env`, o link sai completo e pronto para colar; sem essa variável, o script mostra o caminho `/p/...` e lembra de preencher o endereço.
+Pelo terminal, `./admin-reset.sh link ana` e `./admin-reset.sh add beto` imprimem a mesma ideia em duas linhas. Com `SITE_URL=https://spartanlive.example.com` no `.env`, o link sai completo e pronto para colar; sem essa variável, o script mostra o caminho `/p/...` e lembra de preencher o endereço.
 
 Na mesma lista o admin redefine a senha — o link novo derruba as sessões abertas daquela conta, e o programa dela só volta a publicar digitando a senha nova —, troca o papel entre admin e usuário e exclui a conta. O último admin não sai, e ninguém exclui a própria conta. Sem `users.json` válido, o servidor guarda o arquivo quebrado de lado e cria a lista de novo.
 
@@ -270,6 +329,11 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 ## Segurança
 
 A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos.
+
+A chave OBS é sorteada com 32 bytes, fica em `users.json` apenas como SHA-256 e é
+mostrada uma vez. Ela não é a senha da conta, só autoriza publicar no caminho da própria
+conta e nas salas liberadas, e o reset de senha do admin revoga a chave. Publicar com
+OBS exige a mesma proteção de RTMPS da 1936; a 1935 fica para a LAN.
 
 Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto de publicação e o comando do `ffmpeg` não carrega a senha. O `.exe` antigo usa senha só no modo legado (RTMP 1935). O login e os avisos nunca caem para HTTP em domínio público. O `.env` fica `600`. A API do NPM entrega a chave privada de certificados customizados para qualquer admin: apague contas temporárias e não guarde chaves em arquivo/chat.
 

@@ -63,6 +63,9 @@ EOF
   echo "O programa novo não leva senha embutida: cada um digita o apelido e a senha da própria conta."
 fi
 
+# Segredos locais: só o dono do servidor lê. Tolerante a volume sem POSIX.
+chmod 600 .env motor/mediamtx.yml publisher/publish.json 2>/dev/null || true
+
 echo
 echo "Pronto. Agora: ./subir.sh"
 echo "Guarde as senhas. Elas não entram no git."

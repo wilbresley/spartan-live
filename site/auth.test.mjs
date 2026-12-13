@@ -107,14 +107,14 @@ test("trocar a senha derruba os cookies antigos", () => {
 
 test("só o gateway do container pode forjar X-Forwarded-For", () => {
   const trusted = makeTrustedProxies("", ["172.26.0.1"]);
-  assert.equal(pickClientIp("172.26.0.1", "45.4.107.171", trusted), "45.4.107.171");
+  assert.equal(pickClientIp("172.26.0.1", "203.0.113.10", trusted), "203.0.113.10");
   // O cliente pode inventar o começo da lista; vale o último salto do proxy.
-  assert.equal(pickClientIp("172.26.0.1", "1.2.3.4, 45.4.107.171", trusted), "45.4.107.171");
+  assert.equal(pickClientIp("172.26.0.1", "1.2.3.4, 203.0.113.10", trusted), "203.0.113.10");
   // Máquina da LAN não é proxy: o header dela é ignorado.
-  assert.equal(pickClientIp("192.168.100.10", "45.4.107.171", trusted), "192.168.100.10");
+  assert.equal(pickClientIp("192.168.1.10", "203.0.113.10", trusted), "192.168.1.10");
   // Outro container da mesma rede também não.
-  assert.equal(pickClientIp("172.26.0.9", "45.4.107.171", trusted), "172.26.0.9");
-  assert.equal(pickClientIp("::ffff:172.26.0.1", "45.4.107.171", trusted), "45.4.107.171");
+  assert.equal(pickClientIp("172.26.0.9", "203.0.113.10", trusted), "172.26.0.9");
+  assert.equal(pickClientIp("::ffff:172.26.0.1", "203.0.113.10", trusted), "203.0.113.10");
   assert.equal(pickClientIp("172.26.0.1", "", trusted), "172.26.0.1");
   assert.equal(trusted("127.0.0.1"), true);
   assert.equal(trusted("172.26.1.1"), false, "só o gateway, não a /16 inteira");
@@ -125,5 +125,5 @@ test("com Cloudflare na frente o visitante real aparece", () => {
   assert.equal(trusted("173.245.48.9"), true);
   assert.equal(trusted("173.245.63.255"), true);
   assert.equal(trusted("173.245.64.0"), false);
-  assert.equal(pickClientIp("172.26.0.1", "45.4.107.171, 173.245.48.9", trusted), "45.4.107.171");
+  assert.equal(pickClientIp("172.26.0.1", "203.0.113.10, 173.245.48.9", trusted), "203.0.113.10");
 });

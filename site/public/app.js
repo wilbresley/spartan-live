@@ -3462,6 +3462,246 @@ document.addEventListener("keydown", (event) => {
   closeUsers();
 }, true);
 
+// --- OBS Studio ------------------------------------------------------------
+const obsPop = document.querySelector("#obs-pop");
+const obsStatus = document.querySelector("#obs-status");
+const obsRoomSelect = document.querySelector("#obs-room");
+const obsPresetsBox = document.querySelector("#obs-presets");
+const obsWarning = document.querySelector("#obs-warning");
+const obsGenerate = document.querySelector("#obs-generate");
+const obsRevoke = document.querySelector("#obs-revoke");
+const obsShare = document.querySelector("#obs-share");
+const obsShareTemp = document.querySelector("#obs-share-temp");
+const obsSharePerm = document.querySelector("#obs-share-perm");
+const obsShareSave = document.querySelector("#obs-share-save");
+const obsStop = document.querySelector("#obs-stop");
+const obsMessage = document.querySelector("#obs-message");
+const obsClose = document.querySelector("#obs-close");
+let obsData = null;
+let obsKey = "";
+let obsPresets = [];
+let obsRoom = "";
+
+function sayObs(text) {
+  if (!obsMessage) return;
+  obsMessage.textContent = text || "";
+  obsMessage.classList.toggle("hidden", !text);
+}
+
+function obsCurrentRoom() {
+  return (obsData?.rooms || []).find((room) => room.id === obsRoom) || null;
+}
+
+function paintObsRooms() {
+  if (!obsRoomSelect) return;
+  const rooms = obsData?.rooms || [];
+  obsRoomSelect.replaceChildren();
+  for (const room of rooms) {
+    const option = document.createElement("option");
+    option.value = room.id;
+    option.textContent = room.name || room.id;
+    obsRoomSelect.append(option);
+  }
+  if (!rooms.some((room) => room.id === obsRoom)) {
+    obsRoom = rooms.some((room) => room.id === currentRoomId) ? currentRoomId : (rooms[0]?.id || "");
+  }
+  obsRoomSelect.value = obsRoom;
+}
+
+function obsPresetRow(label, value, canCopy) {
+  const row = document.createElement("div");
+  row.className = "obs-preset-field";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const input = document.createElement("input");
+  input.readOnly = true;
+  input.value = value || "";
+  input.placeholder = value ? "" : "Deixe em branco";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copiar";
+  copy.disabled = !canCopy || !value;
+  copy.addEventListener("click", async () => {
+    if (await copyText(value)) sayObs(`${label} copiado.`);
+    else sayObs("Não consegui copiar. Selecione o campo e copie à mão.");
+  });
+  row.append(name, input, copy);
+  return row;
+}
+
+function paintObsPresets() {
+  if (!obsPresetsBox) return;
+  obsPresetsBox.replaceChildren();
+  const presets = obsPresets.filter((item) => item.roomId === obsRoom);
+  if (!presets.length) {
+    if (obsKey) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Não consegui montar o endereço. Verifique se a conta tem sala liberada e se o site está aberto pelo domínio público (ou configure RTMPS_HOST).";
+      obsPresetsBox.append(note);
+    }
+    return;
+  }
+  for (const preset of presets) {
+    const card = document.createElement("div");
+    card.className = "obs-preset";
+    const title = document.createElement("span");
+    title.className = "obs-preset-label";
+    const scheme = preset.scheme === "rtmp" ? "RTMP (LAN)" : "RTMPS (internet)";
+    title.textContent = `${scheme} · ${preset.label}`;
+    card.append(title);
+    card.append(obsPresetRow("Servidor", preset.server, true));
+    card.append(obsPresetRow("Chave", preset.streamKey, Boolean(preset.streamKey)));
+    if (!preset.streamKey) {
+      const hint = document.createElement("span");
+      hint.className = "muted";
+      hint.textContent = "Deixe o campo Chave de transmissão do OBS vazio.";
+      card.append(hint);
+    }
+    obsPresetsBox.append(card);
+  }
+}
+
+function paintObs() {
+  if (!obsPop) return;
+  const room = obsCurrentRoom();
+  const keyAt = Number(obsData?.keyAt) || 0;
+  if (obsStatus) {
+    if (obsData?.hasKey) {
+      const when = keyAt ? new Date(keyAt).toLocaleString("pt-BR") : "agora";
+      obsStatus.textContent =
+        `Chave ativa desde ${when}. ` +
+        (obsKey
+          ? "Copie abaixo; ela não será mostrada de novo depois de recarregar a página."
+          : "Para ver o endereço, gere uma nova chave.");
+    } else {
+      obsStatus.textContent = "Nenhuma chave ativa. Gere uma para configurar o OBS.";
+    }
+  }
+  if (obsGenerate) obsGenerate.textContent = obsData?.hasKey ? "Gerar nova chave" : "Gerar chave";
+  obsRevoke?.classList.toggle("hidden", !obsData?.hasKey);
+  paintObsRooms();
+  paintObsPresets();
+  const hasRtmps = Boolean(obsData?.rtmpsHost);
+  const hasLan = (obsPresets || []).some((item) => item.scheme === "rtmp");
+  if (obsWarning) {
+    const text = !hasRtmps && !hasLan
+      ? "Configure RTMPS_HOST no .env e abra o site pelo domínio para transmitir de fora. Na LAN, abra o site pelo IP do servidor."
+      : (!hasRtmps ? "Sem RTMPS_HOST configurado: use a opção RTMP apenas na rede local." : "");
+    obsWarning.textContent = text;
+    obsWarning.classList.toggle("hidden", !text);
+  }
+  if (obsShare) obsShare.classList.toggle("hidden", !room);
+  if (obsShareTemp) obsShareTemp.checked = Boolean(room?.guestsTemp);
+  if (obsSharePerm) obsSharePerm.checked = Boolean(room?.guestsPerm);
+  if (obsStop) obsStop.classList.toggle("hidden", !room?.live);
+}
+
+async function loadObs() {
+  obsData = await api("/api/obs");
+  if (!obsRoom || !(obsData.rooms || []).some((room) => room.id === obsRoom)) {
+    obsRoom = (obsData.rooms || []).some((room) => room.id === currentRoomId)
+      ? currentRoomId
+      : (obsData.rooms?.[0]?.id || "");
+  }
+  paintObs();
+}
+
+async function openObs() {
+  if (viewerRole === "guest" || !obsPop) return;
+  sayObs("");
+  obsPop.classList.remove("hidden");
+  try {
+    await loadObs();
+  } catch (error) {
+    sayObs(error.message || "Não consegui carregar o OBS.");
+  }
+}
+
+function closeObs() {
+  obsPop?.classList.add("hidden");
+  sayObs("");
+}
+
+obsGenerate?.addEventListener("click", async () => {
+  try {
+    const data = await api("/api/obs/key", { method: "POST", body: "{}" });
+    obsKey = String(data.key || "");
+    obsPresets = Array.isArray(data.presets) ? data.presets : [];
+    obsData = { ...(obsData || {}), hasKey: true, keyAt: Number(data.keyAt) || Date.now() };
+    paintObs();
+    sayObs("Chave gerada. Copie agora; ela não será mostrada de novo.");
+  } catch (error) {
+    sayObs(error.message || "Não consegui gerar a chave.");
+  }
+});
+
+obsRevoke?.addEventListener("click", async () => {
+  if (!confirm("Revogar a chave do OBS? A transmissão atual será encerrada.")) return;
+  try {
+    await api("/api/obs/revoke", { method: "POST", body: "{}" });
+    obsKey = "";
+    obsPresets = [];
+    await loadObs();
+    sayObs("Chave revogada.");
+  } catch (error) {
+    sayObs(error.message || "Não consegui revogar a chave.");
+  }
+});
+
+obsRoomSelect?.addEventListener("change", () => {
+  obsRoom = obsRoomSelect.value;
+  paintObs();
+});
+
+obsShareSave?.addEventListener("click", async () => {
+  if (!obsRoom) return;
+  try {
+    const data = await api("/api/obs/share", {
+      method: "POST",
+      body: JSON.stringify({
+        room: obsRoom,
+        guestsTemp: Boolean(obsShareTemp?.checked),
+        guestsPerm: Boolean(obsSharePerm?.checked),
+      }),
+    });
+    const room = obsCurrentRoom();
+    if (room) {
+      room.guestsTemp = Boolean(data.guestsTemp);
+      room.guestsPerm = Boolean(data.guestsPerm);
+    }
+    paintObs();
+    sayObs("Compartilhamento atualizado.");
+  } catch (error) {
+    sayObs(error.message || "Não consegui salvar o compartilhamento.");
+  }
+});
+
+obsStop?.addEventListener("click", async () => {
+  if (!obsRoom || !confirm("Encerrar a live desta conta nesta sala?")) return;
+  try {
+    await api("/api/obs/stop", { method: "POST", body: JSON.stringify({ room: obsRoom }) });
+    const room = obsCurrentRoom();
+    if (room) room.live = false;
+    paintObs();
+    sayObs("Live encerrada.");
+  } catch (error) {
+    sayObs(error.message || "Não consegui encerrar a live.");
+  }
+});
+
+document.querySelector("#m-set-obs")?.addEventListener("click", openObs);
+obsClose?.addEventListener("click", closeObs);
+obsPop?.addEventListener("click", (event) => {
+  if (event.target === obsPop) closeObs();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!obsPop || obsPop.classList.contains("hidden")) return;
+  event.stopPropagation();
+  closeObs();
+}, true);
+
 // --- administração de salas ------------------------------------------------
 const roomsPop = document.querySelector("#rooms-pop");
 const roomsAdminList = document.querySelector("#rooms-admin-list");

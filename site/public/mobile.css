@@ -419,6 +419,7 @@ body.view-mobile .m-pass input {
 
 #m-set-account.m-guest #m-set-password-open,
 #m-set-account.m-guest #m-set-download,
+#m-set-account.m-guest #m-set-obs,
 #m-set-account.m-guest #m-set-download-note {
   display: none;
 }

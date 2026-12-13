@@ -1,5 +1,30 @@
 # Changelog
 
+## 13/12/2026 — OBS Studio, chave de ingestão e limpeza de exemplos
+
+### OBS Studio
+
+- Nova chave de ingestão por conta, gerada em **Ajustes → Conta → OBS Studio**.
+  O servidor guarda só o SHA-256; a chave aparece uma vez.
+- O site mostra duas opções prontas: servidor com `?token=` e chave vazia, ou servidor
+  terminando em `?token=` e a chave no campo próprio. Nada de editar URL à mão.
+- `/api/mtx-auth` aceita a chave OBS no campo `token` do MediaMTX, exige o caminho
+  `<sala>/<conta>`, a conta com senha, sem `mustChange`, e a sala liberada.
+- Revogar a chave derruba a live da conta. Redefinir a senha também revoga.
+- Compartilhamento com convidados e **Encerrar live** agora têm ação por sessão do dono
+  no site, para o caso do OBS (que não chama `/api/share` nem `/api/stop`).
+- OBS sem miniatura automática; parar pelo OBS entra na reconexão de 90 s. O `.exe` e o
+  motor não mudaram.
+
+### Segurança e documentação
+
+- `preparar.sh` e `subir.sh` deixam `.env`, `motor/mediamtx.yml` e
+  `publisher/publish.json` com permissão `600`.
+- Exemplos de domínio, IP público, IP de LAN e caminho pessoal trocados por
+  `spartanlive.example.com`, `203.0.113.10`, `192.168.1.10` e `/home/usuario`.
+- Prévia de link das salas usa o endereço aberto no navegador, sem domínio fixo no HTML.
+- `.env.example` corrigido (`RTMPS_HOST=` e `RTMPS_PORT=1936` em linhas separadas).
+
 ## 13/12/2026 — Salas por URL, RTMPS e ajustes de experiência
 
 ### Salas e permissões

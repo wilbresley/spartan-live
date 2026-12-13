@@ -77,6 +77,56 @@ export function newToken() {
   return crypto.randomBytes(32).toString("base64url");
 }
 
+// Chave de ingestão do OBS: mesmo tamanho do token de primeiro acesso, mas com
+// ciclo de vida próprio. O servidor guarda só o SHA-256; a chave aparece uma vez.
+export function newObsKey() {
+  return newToken();
+}
+
+export function hashObsKey(key) {
+  return hashToken(key);
+}
+
+function looksLikeObsHash(value) {
+  return typeof value === "string" && Buffer.from(value, "base64url").length === 32;
+}
+
+export function setUserObsKey(store, name, now = Date.now()) {
+  const user = findUser(store, name);
+  if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  if (!looksLikeHash(user) || user.mustChange) {
+    return { store, error: "Defina a senha da conta antes de gerar a chave do OBS.", status: 409 };
+  }
+  const key = newObsKey();
+  user.obs = { hash: hashObsKey(key), at: now };
+  return { store, user, key };
+}
+
+export function revokeUserObsKey(store, name) {
+  const user = findUser(store, name);
+  if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  delete user.obs;
+  return { store, user };
+}
+
+// Procura a conta pela chave em tempo constante. A conta só vale para publicar se
+// ainda tiver senha e não estiver no primeiro acesso.
+export function findUserByObsKey(store, key) {
+  const given = String(key || "");
+  if (given.length < 20 || !Array.isArray(store?.users)) return null;
+  const wanted = Buffer.from(hashObsKey(given), "base64url");
+  let found = null;
+  for (const user of store.users) {
+    const stored = user?.obs?.hash;
+    if (!looksLikeObsHash(stored)) continue;
+    const expected = Buffer.from(stored, "base64url");
+    if (expected.length !== wanted.length) continue;
+    if (crypto.timingSafeEqual(expected, wanted)) found = user;
+  }
+  if (!found || !looksLikeHash(found) || found.mustChange) return null;
+  return found;
+}
+
 export function firstAccessPath(token) {
   return `${FIRST_ACCESS_PAGE}${token}`;
 }
@@ -114,6 +164,8 @@ export function publicUser(user, now = Date.now()) {
     lastLoginAt: Number(user?.lastLoginAt || 0),
     firstAccessExp: usable ? Number(first.exp) : 0,
     firstAccessUsable: usable,
+    hasObsKey: Boolean(user?.obs?.hash),
+    obsKeyAt: Number(user?.obs?.at) || 0,
     rooms: sanitizeRoomIds(user?.rooms),
   };
 }
@@ -204,6 +256,7 @@ export function resetUserPassword(store, name, { now = Date.now(), ttl = FIRST_A
   delete user.n;
   delete user.r;
   delete user.p;
+  delete user.obs;
   user.mustChange = false;
   user.passwordAt = 0;
   const token = issueToken(user, now, ttl);
@@ -275,6 +328,9 @@ function normalizeRecord(raw, fallbackNow) {
   }
   if (raw.first && typeof raw.first.hash === "string" && typeof raw.first.exp === "number") {
     record.first = { hash: raw.first.hash, exp: raw.first.exp, at: Number(raw.first.at) || 0 };
+  }
+  if (looksLikeObsHash(raw.obs?.hash)) {
+    record.obs = { hash: raw.obs.hash, at: Number(raw.obs.at) || 0 };
   }
   return record;
 }

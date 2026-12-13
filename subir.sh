@@ -13,6 +13,9 @@ if ! grep -q '^MTX_AUTH_SECRET=' .env; then
   exit 1
 fi
 
+# Reforça a permissão em instalações antigas; não impede a subida se não for dono.
+chmod 600 .env 2>/dev/null || true
+
 docker compose up -d --build
 echo
 docker compose ps

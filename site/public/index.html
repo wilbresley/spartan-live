@@ -220,6 +220,7 @@
           <h2>Conta</h2>
           <button id="m-set-password-open" class="m-row" type="button"><span>Trocar senha</span><em>Abrir</em></button>
           <button id="m-set-download" class="m-row" type="button"><span>Baixar o programa</span><em>Download</em></button>
+          <button id="m-set-obs" class="m-row" type="button"><span>OBS Studio</span><em id="m-set-obs-val">Abrir</em></button>
           <p id="m-set-download-note" class="m-set-note"></p>
           <button id="m-set-logout" class="m-row m-row-danger" type="button"><span>Sair</span><em></em></button>
         </section>
@@ -317,6 +318,35 @@
     </div>
   </div>
 
+  <div id="obs-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="obs-title">
+    <div class="users-card obs-card">
+      <h2 id="obs-title">OBS Studio</h2>
+      <p class="muted">Transmita com o OBS usando uma chave só desta conta. Ela não é a senha do site e pode ser revogada quando quiser.</p>
+      <p id="obs-status" class="muted"></p>
+      <label class="obs-field">
+        Sala
+        <select id="obs-room"></select>
+      </label>
+      <div id="obs-presets" class="obs-presets"></div>
+      <p id="obs-warning" class="obs-warning hidden" role="status"></p>
+      <div class="obs-actions">
+        <button id="obs-generate" type="button">Gerar chave</button>
+        <button id="obs-revoke" class="ghost hidden" type="button">Revogar chave</button>
+      </div>
+      <div id="obs-share" class="obs-share hidden">
+        <span>Convidados nesta sala</span>
+        <label><input id="obs-share-temp" type="checkbox"> Temporários</label>
+        <label><input id="obs-share-perm" type="checkbox"> Permanentes</label>
+        <button id="obs-share-save" class="ghost" type="button">Salvar</button>
+      </div>
+      <button id="obs-stop" class="ghost hidden" type="button">Encerrar live</button>
+      <p id="obs-message" class="users-message hidden" role="status"></p>
+      <div class="users-actions">
+        <button id="obs-close" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="rooms-switch-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="rooms-switch-title">
     <div class="rooms-card">
       <h2 id="rooms-switch-title">Salas</h2>
@@ -342,12 +372,12 @@
           <div class="rooms-field">
             <label for="rooms-slug">Endereço no link</label>
             <div class="rooms-slug-box">
-              <span id="rooms-slug-host">spartanlive.bresley.win/</span>
+              <span id="rooms-slug-host">seu-dominio/</span>
               <input id="rooms-slug" name="slug" maxlength="32" placeholder="rpg" autocapitalize="none" spellcheck="false" required>
             </div>
           </div>
           <p class="rooms-help">É o final do link. Use letras minúsculas, números, _ ou -. Ex.: <strong>rpg</strong>, <strong>jogos-sexta</strong>. Não muda depois.</p>
-          <p class="rooms-preview">Link: <code id="rooms-link-preview">https://spartanlive.bresley.win/</code></p>
+          <p class="rooms-preview">Link: <code id="rooms-link-preview">https://seu-dominio/</code></p>
           <button type="submit">Criar sala</button>
         </form>
       </div>

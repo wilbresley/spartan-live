@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "spartan-obs-"));
+process.env.VIEWER_USER = "spartan";
+process.env.SESSION_SECRET = "teste-sessao";
+process.env.MTX_USER = "site";
+process.env.MTX_PASSWORD = "leitura";
+process.env.MTX_AUTH_SECRET = "segredo-do-motor";
+process.env.MTX_API_URL = "http://127.0.0.1:1";
+process.env.MTX_HLS_URL = "http://127.0.0.1:1";
+process.env.RTMPS_HOST = "spartanlive.example.com";
+process.env.RTMPS_PORT = "1936";
+process.env.DATA_DIR = dataDir;
+
+const {
+  ROLE_ADMIN,
+  createUser,
+  emptyStore,
+  saveUsers,
+  setUserPassword,
+  setUserRooms,
+} = await import("./users.mjs");
+const { emptyRoomStore, saveRooms } = await import("./rooms.mjs");
+const USERS_FILE = path.join(dataDir, "users.json");
+const ROOMS_FILE = path.join(dataDir, "rooms.json");
+
+function seed() {
+  const store = emptyStore();
+  createUser(store, "spartan", { role: ROLE_ADMIN, now: 1 });
+  setUserPassword(store, "spartan", "senha-do-admin", 2);
+  createUser(store, "ana", { now: 1 });
+  setUserPassword(store, "ana", "senha-da-ana", 2);
+  setUserRooms(store, "ana", ["principal", "rpg"], 3);
+  createUser(store, "beto", { now: 1 });
+  setUserPassword(store, "beto", "senha-do-beto", 2);
+  saveUsers(USERS_FILE, store);
+
+  const rooms = emptyRoomStore();
+  rooms.rooms.push({ id: "rpg", slug: "rpg", name: "RPG", createdAt: 1, archivedAt: 0 });
+  saveRooms(ROOMS_FILE, rooms);
+}
+
+seed();
+
+const { onRequest } = await import("./server.mjs");
+
+function listen() {
+  const server = http.createServer(onRequest);
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+function ask(server, { method = "GET", target = "/", cookie = "", body = "" } = {}) {
+  const { port } = server.address();
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port,
+      method,
+      path: target,
+      headers: {
+        cookie,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let json = null;
+        try { json = JSON.parse(raw); } catch { /* html */ }
+        resolve({ status: res.statusCode, headers: res.headers, raw, json });
+      });
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+function cookieOf(headers) {
+  const raw = headers["set-cookie"];
+  const line = Array.isArray(raw) ? raw[0] : raw;
+  return String(line || "").split(";")[0];
+}
+
+async function login(server, user, password) {
+  const res = await ask(server, {
+    method: "POST",
+    target: "/api/login",
+    body: JSON.stringify({ user, password }),
+  });
+  return { status: res.status, json: res.json, cookie: cookieOf(res.headers) };
+}
+
+async function mtxAuth(server, body) {
+  return ask(server, {
+    method: "POST",
+    target: `/api/mtx-auth?secret=${encodeURIComponent("segredo-do-motor")}`,
+    body: JSON.stringify(body),
+  });
+}
+
+test("conta gera chave, recebe as duas opções e publica no próprio nome", async () => {
+  const server = await listen();
+  try {
+    const ana = await login(server, "ana", "senha-da-ana");
+    assert.equal(ana.status, 200);
+
+    const before = await ask(server, { target: "/api/obs", cookie: ana.cookie });
+    assert.equal(before.status, 200);
+    assert.equal(before.json.hasKey, false);
+    assert.ok(before.json.rooms.some((room) => room.id === "principal"));
+    assert.ok(before.json.rooms.some((room) => room.id === "rpg"));
+
+    const made = await ask(server, {
+      method: "POST",
+      target: "/api/obs/key",
+      cookie: ana.cookie,
+      body: "{}",
+    });
+    assert.equal(made.status, 200);
+    assert.match(made.json.key, /^[\w-]{40,}$/);
+    assert.equal(made.json.presets.length, 8, "principal e rpg, RTMPS e RTMP local, duas opções cada");
+
+    const principal = made.json.presets.filter((item) => item.roomId === "principal");
+    assert.equal(principal.length, 4);
+    const rtmps = principal.filter((item) => item.scheme === "rtmps");
+    assert.equal(rtmps.length, 2);
+    assert.equal(rtmps[0].streamKey, "");
+    assert.equal(
+      rtmps[0].server,
+      `rtmps://spartanlive.example.com:1936/ana?token=${made.json.key}`,
+    );
+    assert.equal(rtmps[1].server, "rtmps://spartanlive.example.com:1936/ana?token=");
+    assert.equal(rtmps[1].streamKey, made.json.key);
+    assert.ok(principal.some((item) => item.scheme === "rtmp" && item.server.includes("/ana?token=")));
+
+    const named = made.json.presets.filter((item) => item.roomId === "rpg");
+    assert.ok(named.some((item) => item.server.includes("/rpg/ana")));
+
+    const ok = await mtxAuth(server, {
+      action: "publish",
+      path: "ana",
+      protocol: "rtmp",
+      token: made.json.key,
+    });
+    assert.equal(ok.status, 200);
+
+    const namedOk = await mtxAuth(server, {
+      action: "publish",
+      path: "rpg/ana",
+      protocol: "rtmp",
+      token: made.json.key,
+    });
+    assert.equal(namedOk.status, 200);
+
+    const wrongName = await mtxAuth(server, {
+      action: "publish",
+      path: "beto",
+      protocol: "rtmp",
+      token: made.json.key,
+    });
+    assert.equal(wrongName.status, 401);
+
+    const wrongRoom = await mtxAuth(server, {
+      action: "publish",
+      path: "rpg/beto",
+      protocol: "rtmp",
+      token: made.json.key,
+    });
+    assert.equal(wrongRoom.status, 401);
+
+    const beto = await login(server, "beto", "senha-do-beto");
+    const betoKey = await ask(server, {
+      method: "POST",
+      target: "/api/obs/key",
+      cookie: beto.cookie,
+      body: "{}",
+    });
+    const betoRpg = await mtxAuth(server, {
+      action: "publish",
+      path: "rpg/beto",
+      protocol: "rtmp",
+      token: betoKey.json.key,
+    });
+    assert.equal(betoRpg.status, 401, "a conta sem a sala não publica nela");
+
+    const betoPrincipal = await mtxAuth(server, {
+      action: "publish",
+      path: "beto",
+      protocol: "rtmp",
+      token: betoKey.json.key,
+    });
+    assert.equal(betoPrincipal.status, 200, "na sala principal a conta publica");
+
+    const admin = await login(server, "spartan", "senha-do-admin");
+    const list = await ask(server, { target: "/api/admin/users", cookie: admin.cookie });
+    assert.equal(list.status, 200);
+    assert.equal(list.raw.includes(made.json.key), false, "a chave não aparece na lista");
+    assert.equal(list.json.users.every((user) => !("obs" in user)), true, "nem o hash interno");
+  } finally {
+    server.close();
+  }
+});
+
+test("convidado não gera chave e revogar encerra a autorização", async () => {
+  const server = await listen();
+  try {
+    const denied = await ask(server, { method: "POST", target: "/api/obs/key", body: "{}" });
+    assert.equal(denied.status, 401);
+
+    const ana = await login(server, "ana", "senha-da-ana");
+    const made = await ask(server, {
+      method: "POST",
+      target: "/api/obs/key",
+      cookie: ana.cookie,
+      body: "{}",
+    });
+    assert.equal(made.status, 200);
+
+    const revoke = await ask(server, {
+      method: "POST",
+      target: "/api/obs/revoke",
+      cookie: ana.cookie,
+      body: "{}",
+    });
+    assert.equal(revoke.status, 200);
+
+    const after = await mtxAuth(server, {
+      action: "publish",
+      path: "ana",
+      protocol: "rtmp",
+      token: made.json.key,
+    });
+    assert.equal(after.status, 401, "chave revogada não publica");
+  } finally {
+    server.close();
+  }
+});
+
+test("share e stop exigem sessão de conta e usam a sala escolhida", async () => {
+  const server = await listen();
+  try {
+    const ana = await login(server, "ana", "senha-da-ana");
+    const share = await ask(server, {
+      method: "POST",
+      target: "/api/obs/share",
+      cookie: ana.cookie,
+      body: JSON.stringify({ room: "rpg", guestsTemp: true, guestsPerm: false }),
+    });
+    assert.equal(share.status, 200);
+    assert.equal(share.json.guestsTemp, true);
+    assert.equal(share.json.guestsPerm, false);
+
+    const stop = await ask(server, {
+      method: "POST",
+      target: "/api/obs/stop",
+      cookie: ana.cookie,
+      body: JSON.stringify({ room: "rpg" }),
+    });
+    assert.equal(stop.status, 200);
+
+    const noSession = await ask(server, {
+      method: "POST",
+      target: "/api/obs/share",
+      body: JSON.stringify({ room: "rpg", guestsTemp: true }),
+    });
+    assert.equal(noSession.status, 401);
+  } finally {
+    server.close();
+  }
+});

@@ -286,14 +286,14 @@ class PublisherTests(unittest.TestCase):
 
     def test_link_da_sala_e_rtmps_com_token(self):
         self.assertEqual(
-            parse_server("https://spartanlive.bresley.win/rpg/"),
-            ("spartanlive.bresley.win", "rpg"),
+            parse_server("https://spartanlive.example.com/rpg/"),
+            ("spartanlive.example.com", "rpg"),
         )
-        self.assertEqual(parse_server("192.168.100.16"), ("192.168.100.16", ""))
-        self.assertEqual(parse_server("https://spartanlive.bresley.win"), ("spartanlive.bresley.win", ""))
+        self.assertEqual(parse_server("192.168.1.10"), ("192.168.1.10", ""))
+        self.assertEqual(parse_server("https://spartanlive.example.com"), ("spartanlive.example.com", ""))
         url = rtmp_url({
-            "host": "spartanlive.bresley.win",
-            "rtmp_host": "spartanlive.bresley.win",
+            "host": "spartanlive.example.com",
+            "rtmp_host": "spartanlive.example.com",
             "rtmps": True,
             "port": 1936,
             "room": "rpg",
@@ -302,11 +302,11 @@ class PublisherTests(unittest.TestCase):
         }, "ana")
         self.assertEqual(
             url,
-            "rtmps://spartanlive.bresley.win:1936/rpg/ana?user=ana&pass=tok_123",
+            "rtmps://spartanlive.example.com:1936/rpg/ana?user=ana&pass=tok_123",
         )
         self.assertEqual(
-            rtmp_url({"host": "spartanlive.bresley.win", "port": 1935, "room": "", "user": "ana", "token": "tok_123"}, "ana"),
-            "rtmp://spartanlive.bresley.win:1935/ana?user=ana&pass=tok_123",
+            rtmp_url({"host": "spartanlive.example.com", "port": 1935, "room": "", "user": "ana", "token": "tok_123"}, "ana"),
+            "rtmp://spartanlive.example.com:1935/ana?user=ana&pass=tok_123",
         )
         self.assertEqual(
             clean_room_list([{"id": "principal", "slug": "", "name": "Sala principal"}]),
@@ -480,7 +480,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("aresample", with_replay)
         self.assertNotIn("cfr", with_replay)
         self.assertTrue(with_replay[-1].endswith("seg_%03d.ts"))
-        restream = "rtmp://192.168.100.16:1936/live/spartan.stream?token=segredo"
+        restream = "rtmp://192.168.1.10:1936/live/spartan.stream?token=segredo"
         with_restream = build_mux_command(
             "ffmpeg.exe", r"\\.\pipe\spartan-live-test", relay, 0.085, "rtmp://servidor/nick",
             restream=restream,
@@ -969,7 +969,7 @@ class PublisherTests(unittest.TestCase):
             app.replay_check.setChecked(True)
             app.update()
             self.assertEqual(app.button.label, "Guardar")
-            app.restream_entry.setText("rtmp://192.168.100.16:1936/live/x.stream")
+            app.restream_entry.setText("rtmp://192.168.1.10:1936/live/x.stream")
             app.update()
             self.assertTrue(app.restream_check.isChecked())
             self.assertEqual(app.button.label, "Transmitir")
@@ -991,9 +991,9 @@ class PublisherTests(unittest.TestCase):
 
             app.running = True
             app.stopping = False
-            app.live_nick = "bresley"
-            app.live_host = "192.168.100.16"
-            app._live_account = ("bresley", "segredo")
+            app.live_nick = "ana"
+            app.live_host = "192.168.1.10"
+            app._live_account = ("ana", "segredo")
             with mock.patch("spartan_live.post_share", side_effect=capture):
                 app.share_perm_check.setChecked(True)
                 app.update_idletasks()
@@ -1523,17 +1523,17 @@ class PublisherTests(unittest.TestCase):
 
         from spartan_live import SECRET_PREFIX, protect_secret, stored_secret, unprotect_secret
 
-        blob = protect_secret("senha-do-bresley")
+        blob = protect_secret("senha-da-ana")
         self.assertTrue(blob.startswith(SECRET_PREFIX))
-        self.assertNotIn("senha-do-bresley", blob)
-        self.assertEqual(unprotect_secret(blob), "senha-do-bresley")
+        self.assertNotIn("senha-da-ana", blob)
+        self.assertEqual(unprotect_secret(blob), "senha-da-ana")
         self.assertEqual(protect_secret(""), "")
         self.assertEqual(unprotect_secret(""), "")
         self.assertEqual(unprotect_secret("texto puro"), "")
         self.assertEqual(unprotect_secret(SECRET_PREFIX + "nao-e-base64"), "")
         self.assertEqual(stored_secret({"password": "antiga"}), ("antiga", True))
-        self.assertEqual(stored_secret({"password_enc": blob}), ("senha-do-bresley", False))
-        self.assertEqual(stored_secret({"password_enc": blob, "password": "antiga"}), ("senha-do-bresley", True))
+        self.assertEqual(stored_secret({"password_enc": blob}), ("senha-da-ana", False))
+        self.assertEqual(stored_secret({"password_enc": blob, "password": "antiga"}), ("senha-da-ana", True))
         self.assertEqual(stored_secret({"password_enc": SECRET_PREFIX + "ruim", "password": "antiga"}), ("antiga", True))
         self.assertEqual(stored_secret({}), ("", False))
         self.assertEqual(stored_secret(None), ("", False))
@@ -1541,15 +1541,15 @@ class PublisherTests(unittest.TestCase):
         path = self._hide_settings()
         app = App()
         try:
-            app.nick.set("bresley")
-            app.password.set("senha-do-bresley")
+            app.nick.set("ana")
+            app.password.set("senha-da-ana")
             app.save_settings()
             with open(path, encoding="utf-8") as handle:
                 raw = handle.read()
             saved = json.loads(raw)
             self.assertNotIn("password", saved)
-            self.assertNotIn("senha-do-bresley", raw)
-            self.assertEqual(unprotect_secret(saved["password_enc"]), "senha-do-bresley")
+            self.assertNotIn("senha-da-ana", raw)
+            self.assertEqual(unprotect_secret(saved["password_enc"]), "senha-da-ana")
         finally:
             app.destroy()
 
@@ -1561,9 +1561,9 @@ class PublisherTests(unittest.TestCase):
         path = self._hide_settings()
         app = App()
         try:
-            app.nick.set("bresley")
-            app.password.set("senha-do-bresley")
-            app.host.set("192.168.100.16")
+            app.nick.set("ana")
+            app.password.set("senha-da-ana")
+            app.host.set("192.168.1.10")
             app.update()
             self.assertFalse(app.account_row.isHidden())
             self.assertTrue(app.account_button.isHidden())
@@ -1573,9 +1573,9 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(app.host_box.isHidden())
             self.assertTrue(app.dest_row.isHidden())
             self.assertFalse(app.account_button.isHidden())
-            self.assertEqual(app.account_button.text(), "Conta · bresley")
+            self.assertEqual(app.account_button.text(), "Conta · ana")
             with open(path, encoding="utf-8") as handle:
-                self.assertEqual(unprotect_secret(json.load(handle)["password_enc"]), "senha-do-bresley")
+                self.assertEqual(unprotect_secret(json.load(handle)["password_enc"]), "senha-da-ana")
             app._toggle_dest_edit()
             app.update()
             self.assertFalse(app.host_box.isHidden())
@@ -1614,18 +1614,18 @@ class PublisherTests(unittest.TestCase):
         from spartan_live import notify_stopped
 
         with mock.patch("spartan_live.notify_publisher") as sent:
-            notify_stopped("192.168.100.16", "bresley", "bresley", "senha", "rpg")
+            notify_stopped("192.168.1.10", "ana", "ana", "senha", "rpg")
         sent.assert_called_once_with(
-            "192.168.100.16", "bresley", "bresley", "senha", "stop", room="rpg"
+            "192.168.1.10", "ana", "ana", "senha", "stop", room="rpg"
         )
 
     def test_atualizar_salas_usa_a_conta_do_formulario(self):
         self._hide_settings()
         app = App()
         try:
-            app.nick.set("bresley")
-            app.password.set("senha-do-bresley")
-            app.host.set("192.168.100.16")
+            app.nick.set("ana")
+            app.password.set("senha-da-ana")
+            app.host.set("192.168.1.10")
             app._account_ok = True
             app._live_account = ("", "")
             app.after = lambda _delay, fn: fn()
@@ -1650,7 +1650,7 @@ class PublisherTests(unittest.TestCase):
                         "rtmpsPort": 1935,
                     }) as login:
                 app._refresh_rooms()
-            login.assert_called_once_with("192.168.100.16", "bresley", "senha-do-bresley")
+            login.assert_called_once_with("192.168.1.10", "ana", "senha-da-ana")
             self.assertIn("rpg", [room.get("id") for room in app._rooms])
         finally:
             app.destroy()
@@ -1658,18 +1658,18 @@ class PublisherTests(unittest.TestCase):
     def test_publish_token_recusado_devolve_denied(self):
         from spartan_live import fetch_publish_token
 
-        denied = urllib.error.HTTPError("http://192.168.100.16:8097/api/publisher/publish-token", 401, "denied", {}, None)
+        denied = urllib.error.HTTPError("http://192.168.1.10:8097/api/publisher/publish-token", 401, "denied", {}, None)
         with mock.patch("spartan_live.urllib.request.urlopen", side_effect=denied):
-            result = fetch_publish_token("192.168.100.16", "ana", "senha", "rpg")
+            result = fetch_publish_token("192.168.1.10", "ana", "senha", "rpg")
         self.assertEqual(result, {"error": "denied"})
 
     def test_atualizar_salas_repopula_sem_fechar_o_programa(self):
         self._hide_settings()
         app = App()
         try:
-            app.nick.set("bresley")
-            app.password.set("senha-do-bresley")
-            app.host.set("192.168.100.16")
+            app.nick.set("ana")
+            app.password.set("senha-da-ana")
+            app.host.set("192.168.1.10")
             app._account_ok = True
             app._populate_rooms(
                 [{"id": "principal", "slug": "", "name": "Sala principal"}],
@@ -1697,9 +1697,9 @@ class PublisherTests(unittest.TestCase):
         self._hide_settings()
         app = App()
         try:
-            app.nick.set("bresley")
+            app.nick.set("ana")
             app.password.set("errada")
-            app.host.set("192.168.100.16")
+            app.host.set("192.168.1.10")
             with mock.patch("spartan_live.QMessageBox.critical") as warned:
                 app._login_done("auth")
             self.assertTrue(warned.called)
@@ -1748,27 +1748,27 @@ class PublisherTests(unittest.TestCase):
         url = "http://127.0.0.1:%d/api/login" % server.server_address[1]
         try:
             with mock.patch("spartan_live.notify_targets", return_value=[url]):
-                self.assertEqual(login_account("127.0.0.1", "bresley", "senha"), ("ok", "admin", False))
+                self.assertEqual(login_account("127.0.0.1", "ana", "senha"), ("ok", "admin", False))
                 self.assertEqual(seen["path"], "/api/login")
-                self.assertEqual(seen["body"], {"user": "bresley", "password": "senha"})
+                self.assertEqual(seen["body"], {"user": "ana", "password": "senha"})
                 seen["reply"] = (200, {"ok": True, "role": "user", "mustChange": True})
-                self.assertEqual(login_account("127.0.0.1", "bresley", "senha"), ("ok", "user", True))
+                self.assertEqual(login_account("127.0.0.1", "ana", "senha"), ("ok", "user", True))
                 seen["reply"] = (401, {"error": "Nome ou senha nao confere."})
-                self.assertEqual(login_account("127.0.0.1", "bresley", "errada"), ("auth", "", False))
+                self.assertEqual(login_account("127.0.0.1", "ana", "errada"), ("auth", "", False))
                 seen["reply"] = (429, {"error": "Espere um pouco."})
-                self.assertEqual(login_account("127.0.0.1", "bresley", "senha"), ("wait", "", False))
+                self.assertEqual(login_account("127.0.0.1", "ana", "senha"), ("wait", "", False))
                 seen["reply"] = (500, {"error": "boom"})
-                self.assertEqual(login_account("127.0.0.1", "bresley", "senha"), ("net", "", False))
+                self.assertEqual(login_account("127.0.0.1", "ana", "senha"), ("net", "", False))
                 self.assertEqual(login_account("127.0.0.1", "", ""), ("net", "", False))
         finally:
             server.shutdown()
             server.server_close()
 
     def test_notify_targets_inclui_login(self):
-        self.assertEqual(notify_targets("192.168.100.16", "login"), ["http://192.168.100.16:8097/api/login"])
+        self.assertEqual(notify_targets("192.168.1.10", "login"), ["http://192.168.1.10:8097/api/login"])
         self.assertEqual(
-            notify_targets("spartanlive.bresley.win", "login")[0],
-            "https://spartanlive.bresley.win/api/login",
+            notify_targets("spartanlive.example.com", "login")[0],
+            "https://spartanlive.example.com/api/login",
         )
         self.assertEqual(notify_targets("", "login"), [])
 

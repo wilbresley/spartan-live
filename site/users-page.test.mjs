@@ -47,7 +47,7 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
   try {
     const page = await get(server, "/");
     assert.equal(page.status, 200);
-    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users"]) {
+    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users", "obs-pop", "obs-room", "obs-presets", "m-set-obs"]) {
       assert.match(page.body, new RegExp(`id="${id}"`), `#${id} precisa existir na index.html`);
     }
 
@@ -59,6 +59,8 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
     const app = await get(server, "/app.js");
     assert.equal(app.status, 200);
     assert.match(app.body, /from "\.\/users-ui\.mjs"/);
+    assert.match(app.body, /openObs/);
+    assert.match(app.body, /\/api\/obs\/key/);
   } finally {
     server.close();
   }
