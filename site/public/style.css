@@ -1950,7 +1950,7 @@ body.tab-hidden .live-led .led {
 }
 
 .rooms-card {
-  width: min(620px, 100%);
+  width: min(760px, 100%);
   max-height: min(90dvh, 760px);
   display: flex;
   flex-direction: column;
@@ -1983,12 +1983,28 @@ body.tab-hidden .live-led .led {
   overflow: auto;
 }
 
-.rooms-row {
-  display: flex;
-  flex-wrap: wrap;
+.rooms-list-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 16px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.rooms-list-head span:last-child {
+  text-align: right;
+}
+
+.rooms-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
   padding: 10px 12px;
   background: #101010;
   border: 1px solid var(--line);
@@ -2002,6 +2018,10 @@ body.tab-hidden .live-led .led {
   gap: 2px;
 }
 
+.rooms-who strong {
+  overflow-wrap: anywhere;
+}
+
 .rooms-who em {
   font-style: normal;
   font-size: 12px;
@@ -2009,8 +2029,10 @@ body.tab-hidden .live-led .led {
 }
 
 .rooms-tools {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
   gap: 6px;
 }
 
@@ -2026,6 +2048,17 @@ body.tab-hidden .live-led .led {
   border-radius: 8px;
   font: inherit;
   cursor: pointer;
+}
+
+.rooms-tools button {
+  min-width: 88px;
+  white-space: nowrap;
+}
+
+.rooms-tools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  border-color: var(--line);
 }
 
 .rooms-tools button:hover,
@@ -2124,7 +2157,7 @@ body.tab-hidden .live-led .led {
 }
 
 .rooms-create > button {
-  align-self: flex-start;
+  align-self: flex-end;
   color: #f4fff8;
   background: #1f6b45;
   border-color: #3dbe6e;
@@ -2135,6 +2168,23 @@ body.tab-hidden .live-led .led {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.rooms-members-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.rooms-members-head span:last-child {
+  text-align: right;
 }
 
 .rooms-member label {
@@ -2175,6 +2225,31 @@ body.tab-hidden .live-led .led {
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .rooms-list-head {
+    grid-template-columns: 1fr;
+  }
+
+  .rooms-list-head span:last-child {
+    display: none;
+  }
+
+  .rooms-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .rooms-tools {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .rooms-tools button {
+    min-width: 0;
+  }
 }
 
 

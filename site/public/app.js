@@ -3504,12 +3504,25 @@ updateRoomsPreview();
 async function loadAdminRooms() {
   const data = await api("/api/admin/rooms");
   roomsAdminCache = Array.isArray(data.rooms) ? data.rooms : [];
+  roomsAdminCache.sort((a, b) => {
+    if (Boolean(a.principal) !== Boolean(b.principal)) return a.principal ? -1 : 1;
+    if (Boolean(a.archivedAt) !== Boolean(b.archivedAt)) return a.archivedAt ? 1 : -1;
+    return String(a.name || "").localeCompare(String(b.name || ""), "pt-BR");
+  });
   paintAdminRooms();
 }
 
 function paintAdminRooms() {
   if (!roomsAdminList) return;
   roomsAdminList.replaceChildren();
+  const head = document.createElement("li");
+  head.className = "rooms-list-head";
+  const headName = document.createElement("span");
+  headName.textContent = "Sala";
+  const headActions = document.createElement("span");
+  headActions.textContent = "Ações";
+  head.append(headName, headActions);
+  roomsAdminList.append(head);
   for (const room of roomsAdminCache) {
     const item = document.createElement("li");
     item.className = "rooms-row";
@@ -3519,8 +3532,8 @@ function paintAdminRooms() {
     title.textContent = room.name;
     const meta = document.createElement("em");
     meta.textContent = room.principal
-      ? `Principal · / · ${room.members} membro(s)`
-      : `/${room.slug} · ${room.members} membro(s)${room.archivedAt ? " · arquivada" : ""}`;
+      ? `Principal · ${room.members} membro(s)`
+      : `${room.members} membro(s)${room.archivedAt ? " · arquivada" : ""}`;
     who.append(title, meta);
     const tools = document.createElement("div");
     tools.className = "rooms-tools";
@@ -3531,6 +3544,7 @@ function paintAdminRooms() {
     const copy = document.createElement("button");
     copy.type = "button";
     copy.textContent = "Copiar link";
+    copy.title = new URL(room.url, location.origin).href;
     copy.addEventListener("click", async () => {
       if (await copyText(new URL(room.url, location.origin).href)) sayRooms("Link copiado.");
     });
@@ -3553,10 +3567,13 @@ function paintAdminRooms() {
     members.textContent = "Membros";
     members.addEventListener("click", () => openRoomMembers(room));
     tools.append(open, copy, rename, members);
-    if (!room.principal) {
-      const archive = document.createElement("button");
-      archive.type = "button";
-      archive.textContent = room.archivedAt ? "Restaurar" : "Arquivar";
+    const archive = document.createElement("button");
+    archive.type = "button";
+    archive.textContent = room.archivedAt ? "Restaurar" : "Arquivar";
+    if (room.principal) {
+      archive.disabled = true;
+      archive.title = "A sala principal não pode ser arquivada";
+    } else {
       archive.addEventListener("click", async () => {
         if (!room.archivedAt && !confirm(`Arquivar a sala ${room.name}? As lives dela caem e os convites são revogados.`)) return;
         try {
@@ -3570,8 +3587,8 @@ function paintAdminRooms() {
           sayRooms(error.message || "Não consegui alterar a sala.");
         }
       });
-      tools.append(archive);
     }
+    tools.append(archive);
     item.append(who, tools);
     roomsAdminList.append(item);
   }
@@ -3619,6 +3636,14 @@ async function openRoomMembers(room) {
     roomsMemberDraft.set(user.user, new Set(Array.isArray(user.rooms) ? user.rooms : []));
   }
   roomsMembersList.replaceChildren();
+  const head = document.createElement("li");
+  head.className = "rooms-members-head";
+  const headAccount = document.createElement("span");
+  headAccount.textContent = "Conta";
+  const headAccess = document.createElement("span");
+  headAccess.textContent = "Acesso";
+  head.append(headAccount, headAccess);
+  roomsMembersList.append(head);
   for (const user of sortUsers(usersCache)) {
     const item = document.createElement("li");
     item.className = "rooms-member";

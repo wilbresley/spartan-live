@@ -7304,8 +7304,13 @@ class App(QWidget):
 
     def _room_label_for(self, room):
         label = str(room.get("name") or room.get("id") or "")
-        if room.get("slug"):
-            label = f"{label} · /{room['slug']}"
+        same = [
+            row for row in getattr(self, "_rooms", [])
+            if str(row.get("name") or row.get("id") or "") == label
+        ]
+        # Mostra só o nome. O slug só entra quando duas salas têm o mesmo nome.
+        if len(same) > 1 and room.get("slug"):
+            return f"{label} · /{room['slug']}"
         return label
 
     def _room_label_changed(self, *_args):

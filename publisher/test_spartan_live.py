@@ -1595,6 +1595,21 @@ class PublisherTests(unittest.TestCase):
         finally:
             app.destroy()
 
+    def test_salas_com_o_mesmo_nome_mostram_o_slug_so_nelas(self):
+        self._hide_settings()
+        app = App()
+        try:
+            app._rooms = [
+                {"id": "a", "slug": "a", "name": "Sala X"},
+                {"id": "b", "slug": "b", "name": "Sala X"},
+                {"id": "rpg", "slug": "rpg", "name": "RPG"},
+            ]
+            self.assertEqual(app._room_label_for(app._rooms[0]), "Sala X · /a")
+            self.assertEqual(app._room_label_for(app._rooms[1]), "Sala X · /b")
+            self.assertEqual(app._room_label_for(app._rooms[2]), "RPG")
+        finally:
+            app.destroy()
+
     def test_parar_envia_a_sala_no_payload(self):
         from spartan_live import notify_stopped
 
@@ -1673,7 +1688,7 @@ class PublisherTests(unittest.TestCase):
             app.update()
             self.assertEqual(len(app._rooms), 2)
             self.assertIn("rpg", [room.get("id") for room in app._rooms])
-            self.assertEqual(app.room_choice.labels[-1], "RPG · /rpg")
+            self.assertEqual(app.room_choice.labels[-1], "RPG")
             self.assertEqual(app.room_refresh.text(), "↻")
         finally:
             app.destroy()
