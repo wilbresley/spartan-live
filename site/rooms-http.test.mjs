@@ -10,6 +10,7 @@ process.env.VIEWER_USER = "spartan";
 process.env.SESSION_SECRET = "teste-sessao-salas";
 process.env.MTX_USER = "site";
 process.env.MTX_PASSWORD = "leitura";
+process.env.MTX_AUTH_SECRET = "teste-motor";
 process.env.DATA_DIR = dataDir;
 process.env.MTX_API_URL = "http://127.0.0.1:1";
 process.env.MTX_HLS_URL = "http://127.0.0.1:1";
@@ -109,6 +110,43 @@ test("salas: admin cria, membro entra, convite da sala, arquiva e restaura", asy
     assert.equal(me.json.room.id, "rpg");
     assert.equal(me.json.roomAllowed, true);
     assert.deepEqual(me.json.rooms.map((room) => room.id), ["rpg"]);
+
+    const tokenReply = await ask(server, {
+      method: "POST",
+      path: "/api/publisher/publish-token",
+      body: JSON.stringify({ user: "ana", password: "senha-ana-123", room: "rpg" }),
+    });
+    assert.equal(tokenReply.status, 200, tokenReply.raw);
+    const publishToken = tokenReply.json.token;
+    assert.match(publishToken, /^p1\./);
+
+    const mtxOk = await ask(server, {
+      method: "POST",
+      path: "/api/mtx-auth?secret=teste-motor",
+      body: JSON.stringify({ action: "publish", path: "rpg/ana", user: "ana", password: publishToken }),
+    });
+    assert.equal(mtxOk.status, 200, mtxOk.raw);
+
+    const mtxWrongRoom = await ask(server, {
+      method: "POST",
+      path: "/api/mtx-auth?secret=teste-motor",
+      body: JSON.stringify({ action: "publish", path: "principal/ana", user: "ana", password: publishToken }),
+    });
+    assert.equal(mtxWrongRoom.status, 401);
+
+    const mtxLegacy = await ask(server, {
+      method: "POST",
+      path: "/api/mtx-auth?secret=teste-motor",
+      body: JSON.stringify({ action: "publish", path: "rpg/ana", user: "ana", password: "senha-ana-123" }),
+    });
+    assert.equal(mtxLegacy.status, 200, mtxLegacy.raw);
+
+    const viewers = await ask(server, {
+      method: "POST",
+      path: "/api/viewers",
+      body: JSON.stringify({ name: "ana", user: "ana", password: "senha-ana-123", room: "rpg" }),
+    });
+    assert.equal(viewers.status, 200, viewers.raw);
 
     assert.equal((await ask(server, { path: "/", cookie: ana })).status, 200);
     assert.equal((await ask(server, { path: "/rpg", cookie: ana })).status, 200);
