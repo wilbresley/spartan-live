@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 import numpy as np
@@ -1602,6 +1603,50 @@ class PublisherTests(unittest.TestCase):
         sent.assert_called_once_with(
             "192.168.100.16", "bresley", "bresley", "senha", "stop", room="rpg"
         )
+
+    def test_atualizar_salas_usa_a_conta_do_formulario(self):
+        self._hide_settings()
+        app = App()
+        try:
+            app.nick.set("bresley")
+            app.password.set("senha-do-bresley")
+            app.host.set("192.168.100.16")
+            app._account_ok = True
+            app._live_account = ("", "")
+            app.after = lambda _delay, fn: fn()
+
+            class InlineThread:
+                def __init__(self, target=None, daemon=None):
+                    self.target = target
+
+                def start(self):
+                    self.target()
+
+            rooms = [
+                {"id": "principal", "slug": "", "name": "Sala principal"},
+                {"id": "rpg", "slug": "rpg", "name": "RPG"},
+            ]
+            with mock.patch("spartan_live.threading.Thread", InlineThread), \
+                    mock.patch("spartan_live.login_account_full", return_value={
+                        "state": "ok",
+                        "roomAllowed": True,
+                        "rooms": rooms,
+                        "rtmpsHost": "",
+                        "rtmpsPort": 1935,
+                    }) as login:
+                app._refresh_rooms()
+            login.assert_called_once_with("192.168.100.16", "bresley", "senha-do-bresley")
+            self.assertIn("rpg", [room.get("id") for room in app._rooms])
+        finally:
+            app.destroy()
+
+    def test_publish_token_recusado_devolve_denied(self):
+        from spartan_live import fetch_publish_token
+
+        denied = urllib.error.HTTPError("http://192.168.100.16:8097/api/publisher/publish-token", 401, "denied", {}, None)
+        with mock.patch("spartan_live.urllib.request.urlopen", side_effect=denied):
+            result = fetch_publish_token("192.168.100.16", "ana", "senha", "rpg")
+        self.assertEqual(result, {"error": "denied"})
 
     def test_atualizar_salas_repopula_sem_fechar_o_programa(self):
         self._hide_settings()

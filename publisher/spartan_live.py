@@ -485,6 +485,11 @@ def fetch_publish_token(host, user, password, room=""):
             if isinstance(answer, dict) and answer.get("token"):
                 log_event("token de publicacao recebido")
                 return answer
+        except urllib.error.HTTPError as error:
+            log_event(f"token de publicacao recusado http={error.code}")
+            if error.code in (401, 403):
+                return {"error": "denied"}
+            continue
         except Exception as error:
             log_event(f"token de publicacao falhou {type(error).__name__}")
             continue
@@ -7356,7 +7361,8 @@ class App(QWidget):
         if not getattr(self, "_account_ok", False) or self.running or getattr(self, "_login_busy", False):
             return
         host, _link_room = parse_server(self.host.get())
-        user, password = self._live_creds()
+        # O refresh é da conta logada, não da credencial capturada no start.
+        user, password = self._site_login()
         if not host or not user or not password:
             self.set_status("Entre na conta para atualizar as salas.")
             return
@@ -7761,6 +7767,14 @@ class App(QWidget):
         restream = str(getattr(self, "_restream_live", "") or "")
         if site_on and host:
             token = fetch_publish_token(host, publish["user"], publish["password"], getattr(self, "_live_room", ""))
+            if token.get("error") == "denied":
+                self.live_nick = ""
+                self.live_host = ""
+                self.after(0, lambda: self._fail(
+                    "Sua conta não tem acesso a esta sala.\n\n"
+                    "Clique em ↻ ao lado de Sala para atualizar a lista."
+                ))
+                return
             if not token or not token.get("token"):
                 self.live_nick = ""
                 self.live_host = ""
