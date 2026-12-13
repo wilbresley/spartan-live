@@ -251,6 +251,22 @@ Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 contin
 - O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
 - O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.example.com:1936`.
 
+### Se o `.exe` não abrir a live
+
+- **Servidor** é só o host, IP ou domínio do site, por exemplo `192.168.1.10`; não
+  coloque `:1935` nem `rtmp://` nesse campo. O endereço RTMP com token é montado pelo
+  login. **Página** marcada; **Restreamer** vazio/desligado.
+- Na LAN, a publicação usa `rtmp://IP:1935` automaticamente; de fora, RTMPS na 1936.
+  A 1935 só precisa estar aberta para a rede local.
+- “A tela mudou e a captura caiu” também aparece como texto genérico quando o `ffmpeg`
+  recebe `error closing file`. Confira em `%APPDATA%\SpartanLive\spartan.log` se a linha
+  anterior é `Server error: authentication failed`; nesse caso o problema é de conta,
+  token ou sala, não de captura.
+- Se a autenticação falhar logo após uma atualização do site, confirme que o
+  `spartan-live-site` foi reconstruído e que o motor não está com configuração antiga.
+  O hotfix de 13/12/2026 (`65e991c`) faz a chave OBS e o token curto do `.exe`
+  conviverem, inclusive quando o MediaMTX repete o token em `password` e `token`.
+
 ## OBS Studio
 
 O OBS pode publicar no mesmo motor do `.exe`, sem recodificação no servidor. Cada conta

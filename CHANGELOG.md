@@ -49,6 +49,8 @@
 - Teste de regressão envia o mesmo token em `password` e `token`, simulando o MediaMTX.
 - O aviso “A tela mudou” no programa é apenas o texto genérico de `error closing file`;
   o erro real era `authentication failed` e não havia problema de captura.
+- Validado em produção em 13/12/2026 após reconstruir somente o site: o `.exe` local
+  voltou a transmitir e a live abriu; 117 testes do site passando; motor não reiniciado.
 
 ## 13/12/2026 — Salas por URL, RTMPS e ajustes de experiência
 
