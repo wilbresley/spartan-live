@@ -36,12 +36,20 @@ if (Test-Path (Split-Path $target)) {
     Copy-Item "dist\SpartanLive.exe" $target -Force
     Write-Host "Atualizado $target"
   } catch {
-    $proc = Get-Process SpartanLive -ErrorAction SilentlyContinue
-    if (-not $proc) { throw }
     Write-Host "SpartanLive esta em uso; encerrando o processo e repetindo a copia..."
-    Stop-Process -Name SpartanLive -Force
-    Start-Sleep -Milliseconds 800
-    Copy-Item "dist\SpartanLive.exe" $target -Force
+    Stop-Process -Name SpartanLive -Force -ErrorAction SilentlyContinue
+    $copied = $false
+    for ($i = 0; $i -lt 20; $i++) {
+      Start-Sleep -Milliseconds 500
+      try {
+        Copy-Item "dist\SpartanLive.exe" $target -Force
+        $copied = $true
+        break
+      } catch { }
+    }
+    if (-not $copied) {
+      throw "Nao consegui substituir $target: o arquivo continua travado."
+    }
     Write-Host "Atualizado $target"
   }
 }
