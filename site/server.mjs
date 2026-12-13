@@ -686,6 +686,16 @@ function clientIp(req) {
   return pickClientIp(req.socket.remoteAddress, chain).slice(0, 64);
 }
 
+function isPrivateClientAddress(value) {
+  const text = String(value || "").toLowerCase();
+  if (!text) return false;
+  if (text === "local" || text === "::1" || text.startsWith("127.")) return true;
+  if (text.startsWith("10.") || text.startsWith("192.168.")) return true;
+  const m = text.match(/^172\.(\d+)\./);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  return text.startsWith("fc") || text.startsWith("fd") || text.startsWith("fe80");
+}
+
 function watcherKey(req, guest, kind = "") {
   const who = guest ? (kind === "permanent" ? "gp" : "g") : "o";
   const agent = String(req.headers["user-agent"] || "").slice(0, 64);
@@ -867,7 +877,7 @@ async function handleLogin(req, res) {
   const rooms = roomsForSession(sessionLike, roomsStore);
   const explicitRoom = body.room ? resolveRoomInput(body.room, roomsStore, false) : null;
   const roomAllowed = body.room ? Boolean(explicitRoom && roomAllows(sessionLike, explicitRoom)) : true;
-  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
@@ -1623,7 +1633,9 @@ async function handlePublishToken(req, res) {
   }
   fails.delete(ip);
   const made = signPublishToken(ctx.account, ctx.room);
-  const rtmpsHost = String(process.env.RTMPS_HOST || "").trim();
+  // Quem está na LAN publica por RTMP local com o token; quem vem de fora
+  // recebe o host RTMPS. Assim o PC de casa funciona mesmo sem hairpin.
+  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
