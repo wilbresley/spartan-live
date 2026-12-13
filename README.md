@@ -243,6 +243,7 @@ Como os amigos transmitem pela internet, use **RTMPS** na **1936**. A 443 contin
 - O motor monta o volume `npm_letsencrypt` e usa `rtmpEncryption: optional` (ou `strict` depois), `rtmpsAddress: :1936` e `rtmpServerKey`/`rtmpServerCert` do certificado do NPM (o `npm-N` mostrado no painel; hoje `npm-3`).
 - Libere **TCP 1936** no firewall e no port-forward do roteador. A 1935 fecha para a internet quando todos os transmissores estiverem no `.exe` novo.
 - O `.exe` novo recebe o endereço RTMPS no login e usa um **token curto de publicação**; a senha não entra no comando do `ffmpeg`.
+- No PC da própria LAN, use `192.168.100.16` no campo Servidor: o site devolve RTMP local com token, então a 1935 pode ficar fechada para fora sem derrubar você. O domínio público é para quem transmite de fora (RTMPS).
 - O `.exe` antigo continua na 1935/RTMP (modo legado) enquanto ela estiver aberta. Sem o `.exe` novo, não há RTMPS.
 - O certificado do NPM renova sozinho; depois da renovação, reinicie o motor para ele ler a chave nova. Teste de fora com `openssl s_client -connect spartanlive.bresley.win:1936`.
 
