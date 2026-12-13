@@ -3,5 +3,6 @@
 !password.mjs
 !users.mjs
 !admin-cli.mjs
+!rooms.mjs
 !public
 !public/**
