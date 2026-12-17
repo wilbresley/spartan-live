@@ -22,8 +22,12 @@ import {
   publishAllowed as userCanPublish,
   redeemFirstAccess,
   resetUserPassword,
+  revealUserObsKey,
   revokeUserObsKey,
   sanitizeRoomIds,
+  OBS_KEY_DEFAULT_TTL_MS,
+  OBS_KEY_MAX_TTL_MS,
+  OBS_KEY_MIN_TTL_MS,
   saveUsers,
   setUserObsKey,
   setUserPassword,
@@ -55,6 +59,7 @@ import {
 import { countViewers, dropViewer, listRoster, touchRoster, touchViewer, SAD_GIFS } from "./public/theater.mjs";
 import { cleanNick } from "./public/nick-tag.mjs";
 import { renderFirstAccessPage } from "./public/first-access.mjs";
+import { SETTING_KEYS, loadSettings, saveSettings } from "./settings.mjs";
 import {
   ACCESS_OWNER,
   ACCESS_PERM,
@@ -98,6 +103,7 @@ const USERS_FILE = path.join(DATA_DIR, "users.json");
 const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
 const ADMIN_FILE = path.join(DATA_DIR, "admin-inicial.txt");
 const GUEST_FILE = path.join(DATA_DIR, "guest.json");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
 const THUMB_MAX = 1_500_000;
 const thumbMiss = new Map();
@@ -109,10 +115,12 @@ const guestsByStream = new Map();
 const permanentGuestsByStream = new Map();
 const rosterByStream = new Map();
 const shareByStream = new Map();
+const obsSessions = new Map();
 // users.json é lido em quase todo pedido (sessão, publish, admin). Igual ao guest.json:
 // guarda o último conteúdo e só relê quando o arquivo muda.
 let usersCache = { key: "", store: null };
 let roomsCache = { key: "", store: null };
+let settingsCache = { key: "", store: null };
 
 function adminName() {
   return VIEWER_USER || "spartan";
@@ -183,6 +191,63 @@ function writeRoomsStore(store) {
   saveRooms(ROOMS_FILE, store);
   roomsCache = { key: roomsFileKey(), store };
   return store;
+}
+
+function settingsFileKey() {
+  try {
+    const stat = fs.statSync(SETTINGS_FILE);
+    return stat.mtimeMs + ":" + stat.size;
+  } catch {
+    return "";
+  }
+}
+
+function readSettingsStore() {
+  const key = settingsFileKey();
+  if (key && settingsCache.key === key && settingsCache.store) return settingsCache.store;
+  const loaded = loadSettings(SETTINGS_FILE);
+  if (loaded.created) console.warn("settings.json ausente ou inválido: usando padrões.");
+  settingsCache = { key: settingsFileKey(), store: loaded.store };
+  return loaded.store;
+}
+
+function writeSettingsStore(store) {
+  const clean = saveSettings(SETTINGS_FILE, store);
+  settingsCache = { key: settingsFileKey(), store: clean };
+  return clean;
+}
+
+async function handleAdminSettings(req, res) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  if (req.method === "GET") {
+    sendJson(res, 200, readSettingsStore());
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, 405, { error: "metodo invalido" });
+    return;
+  }
+  const body = await readJson(req);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendJson(res, 400, { error: "Configuração inválida." });
+    return;
+  }
+  const unknown = Object.keys(body).filter((key) => !SETTING_KEYS.includes(key));
+  if (unknown.length) {
+    sendJson(res, 400, { error: "Configuração desconhecida." });
+    return;
+  }
+  const next = { ...readSettingsStore() };
+  for (const key of SETTING_KEYS) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== "boolean") {
+      sendJson(res, 400, { error: `Valor inválido para ${key}.` });
+      return;
+    }
+    next[key] = body[key];
+  }
+  sendJson(res, 200, writeSettingsStore(next));
 }
 
 export function reloadRooms() {
@@ -1388,6 +1453,7 @@ async function handleAdminUsers(req, res, pathname) {
       return;
     }
     writeUsersStore(store);
+    await kickAccountLives(name);
     sendJson(res, 200, { ok: true, user: name });
     return;
   }
@@ -1399,6 +1465,7 @@ async function handleAdminUsers(req, res, pathname) {
       return;
     }
     writeUsersStore(store);
+    await kickAccountLives(name);
     sendJson(res, 200, { ok: true, path: firstAccessPath(reset.token), user: publicUser(reset.user) });
     return;
   }
@@ -1684,6 +1751,9 @@ async function handleMtxAuth(req, res, url) {
   const password = String(body.password || "");
   const ingestToken = String(body.token || "");
   let allowed = false;
+  let publishedPath = "";
+  let publishedObs = null;
+  let authUser = user;
 
   if (action === "publish") {
     // Primeiro tenta a chave de OBS (token na query) e, se não for, o token curto
@@ -1692,12 +1762,17 @@ async function handleMtxAuth(req, res, url) {
     try {
       const parsed = splitStreamPath(body.path, readRoomsStore());
       if (parsed) {
+        publishedPath = streamPath(parsed.room, parsed.nick);
         const obsUser = ingestToken ? findUserByObsKey(readUsersStore(), ingestToken) : null;
         if (obsUser) {
           allowed = Boolean(
             publishTargetOk(obsUser.user, parsed.nick)
             && (obsUser.role === ROLE_ADMIN || userInRoom(obsUser, parsed.room.id)),
           );
+          if (allowed) {
+            publishedObs = { user: obsUser.user, expAt: Number(obsUser.obs?.expAt) || 0 };
+            authUser = obsUser.user;
+          }
         } else {
           // O MediaMTX devolve o `pass` do RTMP também no campo `token`. Por isso a
           // chave OBS tem que ser só a primeira tentativa: se não casar, o fluxo do
@@ -1710,6 +1785,7 @@ async function handleMtxAuth(req, res, url) {
               && publishTargetOk(user, parsed.nick)
               && (token.user.role === ROLE_ADMIN || userInRoom(token.user, parsed.room.id)),
             );
+            if (allowed) authUser = token.user.user;
           } else {
             const users = readUsersStore();
             const account = findUser(users, normalizeUserName(user));
@@ -1719,6 +1795,7 @@ async function handleMtxAuth(req, res, url) {
               && (account.role === ROLE_ADMIN || userInRoom(account, parsed.room.id))
               && userCanPublish(users, account.user, password),
             );
+            if (allowed) authUser = account.user;
           }
         }
       }
@@ -1742,7 +1819,14 @@ async function handleMtxAuth(req, res, url) {
     return;
   }
   mtxFails.delete(ip);
-  sendJson(res, 200, { ok: true, user: action === "publish" ? normalizeUserName(user) : user });
+  if (action === "publish" && publishedPath) {
+    if (publishedObs && publishedObs.expAt > 0) {
+      obsSessions.set(publishedPath, publishedObs);
+    } else {
+      obsSessions.delete(publishedPath);
+    }
+  }
+  sendJson(res, 200, { ok: true, user: action === "publish" ? normalizeUserName(authUser) : user });
 }
 
 function obsRequestHost(req) {
@@ -1791,6 +1875,100 @@ function obsPresets(account, rooms, key, req) {
   return out;
 }
 
+function addMonthsClamped(ms, months) {
+  const date = new Date(ms);
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + months);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, last));
+  return date.getTime();
+}
+
+function addYearsClamped(ms, years) {
+  const date = new Date(ms);
+  const day = date.getDate();
+  date.setDate(1);
+  date.setFullYear(date.getFullYear() + years);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, last));
+  return date.getTime();
+}
+
+function obsExpiryFromBody(body, now = Date.now()) {
+  if (body?.permanent === true) return { expAt: 0 };
+  let expAt;
+  if (body?.amount !== undefined || body?.unit !== undefined) {
+    const amount = Number(body?.amount);
+    const unit = String(body?.unit || "d");
+    if (!Number.isInteger(amount) || amount < 1) return { error: "Duração inválida." };
+    if (unit === "h") {
+      if (amount < 1 || amount * 3600000 > OBS_KEY_MAX_TTL_MS) return { error: "Validade máxima de 1 ano." };
+      expAt = now + amount * 3600000;
+    } else if (unit === "d") {
+      if (amount * 86400000 > OBS_KEY_MAX_TTL_MS) return { error: "Validade máxima de 1 ano." };
+      expAt = now + amount * 86400000;
+    } else if (unit === "m") {
+      if (amount > 12) return { error: "Validade máxima de 1 ano." };
+      expAt = addMonthsClamped(now, amount);
+    } else if (unit === "y") {
+      if (amount > 1) return { error: "Validade máxima de 1 ano." };
+      expAt = addYearsClamped(now, amount);
+    } else {
+      return { error: "Unidade inválida." };
+    }
+  } else {
+    const ttl = Number(body?.ttlMs);
+    const ttlMs = Number.isFinite(ttl) ? ttl : OBS_KEY_DEFAULT_TTL_MS;
+    if (ttlMs < OBS_KEY_MIN_TTL_MS || ttlMs > OBS_KEY_MAX_TTL_MS) {
+      return { error: "Validade inválida. Use de 1 hora a 1 ano, ou permanente." };
+    }
+    expAt = now + Math.round(ttlMs);
+  }
+  if (expAt - now < OBS_KEY_MIN_TTL_MS) return { error: "Validade mínima de 1 hora." };
+  if (expAt - now > OBS_KEY_MAX_TTL_MS) return { error: "Validade máxima de 1 ano." };
+  return { expAt };
+}
+
+async function kickAccountLives(name) {
+  for (const [path, session] of obsSessions) {
+    if (session.user === name) obsSessions.delete(path);
+  }
+  try {
+    const live = await listAllStreams();
+    for (const stream of live) {
+      if (stream.name === name) await kickPath(stream.fullPath);
+    }
+  } catch {
+    /* motor fora: a chave já foi alterada */
+  }
+}
+
+async function sweepExpiredObs() {
+  if (!obsSessions.size) return;
+  let live;
+  try {
+    live = await listAllStreams();
+  } catch {
+    return;
+  }
+  const active = new Set(live.map((stream) => stream.fullPath));
+  const now = Date.now();
+  for (const [fullPath, session] of [...obsSessions]) {
+    if (!active.has(fullPath)) {
+      obsSessions.delete(fullPath);
+      continue;
+    }
+    if (session.expAt > 0 && now >= session.expAt) {
+      obsSessions.delete(fullPath);
+      await kickPath(fullPath);
+    }
+  }
+}
+
+const obsExpirySweep = setInterval(() => { void sweepExpiredObs(); }, 15_000);
+obsExpirySweep.unref?.();
+
 async function handleObs(req, res, pathname) {
   const session = openSession(req).session;
   if (!session || session.role === "guest") {
@@ -1818,6 +1996,8 @@ async function handleObs(req, res, pathname) {
     sendJson(res, 200, {
       hasKey: Boolean(account.obs?.hash),
       keyAt: Number(account.obs?.at) || 0,
+      expAt: Number(account.obs?.expAt) || 0,
+      canReveal: Boolean(account.obs?.cipher),
       rooms: rooms.map((room) => {
         const fullPath = streamPath(room, account.user);
         const flags = shareFlags(fullPath);
@@ -1843,17 +2023,46 @@ async function handleObs(req, res, pathname) {
   const body = await readJson(req);
 
   if (pathname === "/api/obs/key") {
-    const made = setUserObsKey(readUsersStore(), account.user);
+    const now = Date.now();
+    const expiry = obsExpiryFromBody(body, now);
+    if (expiry.error) {
+      sendJson(res, 400, { error: expiry.error });
+      return;
+    }
+    const made = setUserObsKey(readUsersStore(), account.user, {
+      now,
+      expAt: expiry.expAt,
+      secret: SESSION_SECRET,
+    });
     if (made.error) {
       sendJson(res, made.status || 400, { error: made.error });
       return;
     }
     writeUsersStore(made.store);
+    await kickAccountLives(account.user);
     const presets = obsPresets(made.user, roomsForSession(session, roomsStore), made.key, req);
     sendJson(res, 200, {
       key: made.key,
       keyAt: Number(made.user.obs?.at) || 0,
+      expAt: Number(made.user.obs?.expAt) || 0,
       presets,
+    });
+    return;
+  }
+
+  if (pathname === "/api/obs/reveal") {
+    const shown = revealUserObsKey(readUsersStore(), account.user, {
+      now: Date.now(),
+      secret: SESSION_SECRET,
+    });
+    if (shown.error) {
+      sendJson(res, shown.status || 400, { error: shown.error });
+      return;
+    }
+    sendJson(res, 200, {
+      key: shown.key,
+      expAt: Number(shown.expAt) || 0,
+      presets: obsPresets(account, roomsForSession(session, roomsStore), shown.key, req),
     });
     return;
   }
@@ -1865,14 +2074,7 @@ async function handleObs(req, res, pathname) {
       return;
     }
     writeUsersStore(revoked.store);
-    try {
-      const live = await listAllStreams();
-      for (const stream of live) {
-        if (stream.name === account.user) await kickPath(stream.fullPath);
-      }
-    } catch {
-      /* motor fora: a chave já foi revogada */
-    }
+    await kickAccountLives(account.user);
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -1896,6 +2098,7 @@ async function handleObs(req, res, pathname) {
     }
     const at = Date.now();
     stoppedUntil.set(fullPath, { at, until: at + 2 * 60 * 1000 });
+    obsSessions.delete(fullPath);
     deleteThumb(fullPath);
     await kickPath(fullPath);
     sendJson(res, 200, { ok: true });
@@ -2017,6 +2220,16 @@ async function handle(req, res) {
 
   if (pathname === "/api/obs" || pathname.startsWith("/api/obs/")) {
     await handleObs(req, res, pathname);
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/settings") {
+    sendJson(res, 200, readSettingsStore());
+    return;
+  }
+
+  if (pathname === "/api/admin/settings") {
+    await handleAdminSettings(req, res);
     return;
   }
 

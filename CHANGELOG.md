@@ -1,5 +1,37 @@
 # Changelog
 
+## 17/12/2026 — Chave OBS visualizável, padrões do admin, UX e instância única
+
+### OBS Studio
+
+- A chave agora tem **Visualizar** (guardada criptografada, só o dono vê), validade
+  padrão de 7 dias com atalhos de 3h a 1 ano, personalizado (horas/dias/meses/anos)
+  e Permanente.
+- Gerar nova chave substitui a anterior e derruba a live antiga; chave expirada não
+  autoriza publicação e a live ativa é encerrada. Chave antiga vira permanente sem
+  Visualizar até gerar uma nova.
+- O link de primeiro acesso/redefinição da conta passou de 7 dias para **24 horas**,
+  com mensagens e testes ajustados.
+
+### Preferências e interface
+
+- Novo **Padrões do site** para admin: nomes no grid, sons, GIFs, teatro automático e
+  contagem de espectadores. O padrão vale para quem não personalizou; preferência local
+  do navegador vence; **Usar padrão do admin** limpa só essas cinco escolhas.
+- GIFs da tela vazia agora ficam em caixa fixa com o texto ancorado abaixo; com GIFs
+  desligados, o texto fica centralizado. Sem opção de “reduzir animações”.
+- Ícones de espectadores no grid ficam clicáveis para contas e abrem a lista da live
+  sem dar play no quadro.
+- Todos os botões de copiar mostram “Copiado!” ou “Não copiou” por alguns segundos.
+
+### Programa Windows
+
+- Mutex nomeado impede duas instâncias do `SpartanLive.exe`; a segunda sai sem mensagem
+  e foca/restaura a janela existente, inclusive da bandeja.
+- A mensagem de erro de autenticação deixou de ser mascarada pelo aviso genérico
+  “A tela mudou”.
+- Testes: **121 do site** e **66 do programa**.
+
 ## 13/12/2026 — OBS Studio, chave de ingestão e limpeza de exemplos
 
 ### OBS Studio

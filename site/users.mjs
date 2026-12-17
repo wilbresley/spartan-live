@@ -11,8 +11,11 @@ export const ROOM_ID_RE = /^[a-z0-9_-]{2,32}$/;
 export const PRINCIPAL_ROOM_ID = "principal";
 export const ROLE_ADMIN = "admin";
 export const ROLE_USER = "user";
-export const FIRST_ACCESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const FIRST_ACCESS_TTL_MS = 24 * 60 * 60 * 1000;
 export const FIRST_ACCESS_PAGE = "/p/";
+export const OBS_KEY_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const OBS_KEY_MIN_TTL_MS = 60 * 60 * 1000;
+export const OBS_KEY_MAX_TTL_MS = 366 * 24 * 60 * 60 * 1000;
 export const MIN_PASSWORD = 8;
 export const MAX_PASSWORD = 128;
 // Senhas que qualquer um tenta primeiro. A lista é curta de propósito: ela pega o
@@ -87,19 +90,103 @@ export function hashObsKey(key) {
   return hashToken(key);
 }
 
+function obsCipherKey(secret) {
+  return crypto.createHash("sha256").update("spartan-obs-key:" + String(secret || "")).digest();
+}
+
+export function encryptObsKey(key, secret = process.env.SESSION_SECRET || "") {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", obsCipherKey(secret), iv);
+  const body = Buffer.concat([cipher.update(String(key), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv.toString("base64url"), tag.toString("base64url"), body.toString("base64url")].join(".");
+}
+
+export function decryptObsKey(ciphertext, secret = process.env.SESSION_SECRET || "") {
+  const parts = String(ciphertext || "").split(".");
+  if (parts.length !== 3) return "";
+  try {
+    const iv = Buffer.from(parts[0], "base64url");
+    const tag = Buffer.from(parts[1], "base64url");
+    const body = Buffer.from(parts[2], "base64url");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", obsCipherKey(secret), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
 function looksLikeObsHash(value) {
   return typeof value === "string" && Buffer.from(value, "base64url").length === 32;
 }
 
-export function setUserObsKey(store, name, now = Date.now()) {
+function normalizeObsRecord(raw, now = Date.now()) {
+  if (!looksLikeObsHash(raw?.hash)) return null;
+  const expAt = Number(raw?.expAt) || 0;
+  return {
+    hash: raw.hash,
+    at: Number(raw?.at) || 0,
+    expAt: expAt > 0 ? expAt : 0,
+    ...(typeof raw?.cipher === "string" && raw.cipher ? { cipher: raw.cipher } : {}),
+  };
+}
+
+export function setUserObsKey(store, name, options = {}) {
+  let now = Date.now();
+  let ttlMs = OBS_KEY_DEFAULT_TTL_MS;
+  let expAt = null;
+  let secret = process.env.SESSION_SECRET || "";
+  if (typeof options === "number") {
+    now = options;
+  } else if (options && typeof options === "object") {
+    if (Number.isFinite(Number(options.now))) now = Number(options.now);
+    if (options.expAt !== undefined) expAt = Number(options.expAt) || 0;
+    if (options.ttlMs !== undefined) ttlMs = Number(options.ttlMs);
+    if (typeof options.secret === "string") secret = options.secret;
+  }
   const user = findUser(store, name);
   if (!user) return { store, error: "usuário não encontrado", status: 404 };
   if (!looksLikeHash(user) || user.mustChange) {
     return { store, error: "Defina a senha da conta antes de gerar a chave do OBS.", status: 409 };
   }
+  let expires = expAt;
+  if (expires === null) {
+    if (!Number.isFinite(ttlMs) || ttlMs < OBS_KEY_MIN_TTL_MS || ttlMs > OBS_KEY_MAX_TTL_MS) {
+      return { store, error: "Validade inválida. Use de 1 hora a 1 ano, ou permanente.", status: 400 };
+    }
+    expires = now + Math.round(ttlMs);
+  } else if (expires !== 0 && (expires <= now || expires - now > OBS_KEY_MAX_TTL_MS)) {
+    return { store, error: "Validade inválida. Use de 1 hora a 1 ano, ou permanente.", status: 400 };
+  }
   const key = newObsKey();
-  user.obs = { hash: hashObsKey(key), at: now };
-  return { store, user, key };
+  user.obs = {
+    hash: hashObsKey(key),
+    cipher: encryptObsKey(key, secret),
+    at: now,
+    expAt: expires,
+  };
+  return { store, user, key, expAt: expires };
+}
+
+export function revealUserObsKey(store, name, options = {}) {
+  const now = Number(options?.now) || Date.now();
+  const secret = typeof options?.secret === "string" ? options.secret : (process.env.SESSION_SECRET || "");
+  const user = findUser(store, name);
+  if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  if (!user.obs?.hash) return { store, error: "Essa conta não tem chave do OBS.", status: 404 };
+  if (user.obs.expAt > 0 && now >= user.obs.expAt) {
+    return { store, error: "A chave do OBS expirou. Gere uma nova.", status: 410 };
+  }
+  const key = decryptObsKey(user.obs.cipher, secret);
+  if (!key) {
+    return {
+      store,
+      error: "Essa chave foi criada antes do Visualizar e não pode ser mostrada. Gere uma nova.",
+      status: 409,
+    };
+  }
+  return { store, user, key, expAt: Number(user.obs.expAt) || 0 };
 }
 
 export function revokeUserObsKey(store, name) {
@@ -110,8 +197,8 @@ export function revokeUserObsKey(store, name) {
 }
 
 // Procura a conta pela chave em tempo constante. A conta só vale para publicar se
-// ainda tiver senha e não estiver no primeiro acesso.
-export function findUserByObsKey(store, key) {
+// ainda tiver senha, não estiver no primeiro acesso e a chave não tiver expirado.
+export function findUserByObsKey(store, key, now = Date.now()) {
   const given = String(key || "");
   if (given.length < 20 || !Array.isArray(store?.users)) return null;
   const wanted = Buffer.from(hashObsKey(given), "base64url");
@@ -124,6 +211,8 @@ export function findUserByObsKey(store, key) {
     if (crypto.timingSafeEqual(expected, wanted)) found = user;
   }
   if (!found || !looksLikeHash(found) || found.mustChange) return null;
+  const expAt = Number(found.obs?.expAt) || 0;
+  if (expAt > 0 && now >= expAt) return null;
   return found;
 }
 
@@ -166,6 +255,8 @@ export function publicUser(user, now = Date.now()) {
     firstAccessUsable: usable,
     hasObsKey: Boolean(user?.obs?.hash),
     obsKeyAt: Number(user?.obs?.at) || 0,
+    obsKeyExp: Number(user?.obs?.expAt) || 0,
+    obsCanReveal: Boolean(user?.obs?.cipher),
     rooms: sanitizeRoomIds(user?.rooms),
   };
 }
@@ -329,9 +420,8 @@ function normalizeRecord(raw, fallbackNow) {
   if (raw.first && typeof raw.first.hash === "string" && typeof raw.first.exp === "number") {
     record.first = { hash: raw.first.hash, exp: raw.first.exp, at: Number(raw.first.at) || 0 };
   }
-  if (looksLikeObsHash(raw.obs?.hash)) {
-    record.obs = { hash: raw.obs.hash, at: Number(raw.obs.at) || 0 };
-  }
+  const obs = normalizeObsRecord(raw.obs);
+  if (obs) record.obs = obs;
   return record;
 }
 

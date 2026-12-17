@@ -48,7 +48,7 @@ if (Test-Path (Split-Path $target)) {
       } catch { }
     }
     if (-not $copied) {
-      throw "Nao consegui substituir $target: o arquivo continua travado."
+      throw "Nao consegui substituir ${target}: o arquivo continua travado."
     }
     Write-Host "Atualizado $target"
   }

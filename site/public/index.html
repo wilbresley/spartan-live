@@ -98,6 +98,9 @@
           <div id="header-overflow"></div>
           <button id="chimes" type="button">Sons de entrada: ligados</button>
           <button id="grid-names" type="button">Ocultar nomes no grid</button>
+          <button id="gifs" type="button">GIFs da tela vazia: ligados</button>
+          <button id="viewer-counts" type="button">Contagem no grid: visível</button>
+          <button id="restore-prefs" type="button">Usar padrão do admin</button>
           <button id="view-mode-toggle" type="button">Modo Mobile</button>
           <button id="password-open" type="button">Trocar senha</button>
           <button id="download" type="button">Download</button>
@@ -209,12 +212,17 @@
           <h2>Preferências</h2>
           <button id="m-set-chimes" class="m-row" type="button"><span>Sons de entrada</span><em id="m-set-chimes-val">Ligados</em></button>
           <button id="m-set-names" class="m-row" type="button"><span>Nomes no vídeo</span><em id="m-set-names-val">Visíveis</em></button>
+          <button id="m-set-gifs" class="m-row" type="button"><span>GIFs da tela vazia</span><em id="m-set-gifs-val">Ligados</em></button>
+          <button id="m-set-theater-auto" class="m-row" type="button"><span>Modo teatro automático</span><em id="m-set-theater-auto-val">Ligado</em></button>
+          <button id="m-set-viewer-counts" class="m-row" type="button"><span>Contagem no grid</span><em id="m-set-viewer-counts-val">Visível</em></button>
+          <button id="m-set-restore-prefs" class="m-row" type="button"><span>Usar padrão do admin</span><em>Restaurar</em></button>
           <button id="m-set-mode" class="m-row" type="button"><span>Ver como no computador</span><em>Modo PC</em></button>
         </section>
         <section class="m-set-group hidden" id="m-set-people">
           <h2>Pessoas</h2>
           <button id="m-set-users" class="m-row" type="button"><span>Contas de acesso</span><em>Abrir</em></button>
           <button id="m-set-rooms-admin" class="m-row" type="button"><span>Salas</span><em>Abrir</em></button>
+          <button id="m-set-defaults" class="m-row" type="button"><span>Padrões do site</span><em>Abrir</em></button>
         </section>
         <section class="m-set-group" id="m-set-account">
           <h2>Conta</h2>
@@ -327,10 +335,37 @@
         Sala
         <select id="obs-room"></select>
       </label>
+      <div class="obs-expiry">
+        <label class="obs-field">
+          Validade da chave
+          <select id="obs-expiry-preset">
+            <option value="3h">3 horas</option>
+            <option value="6h">6 horas</option>
+            <option value="12h">12 horas</option>
+            <option value="24h">24 horas</option>
+            <option value="7d" selected>7 dias</option>
+            <option value="30d">30 dias</option>
+            <option value="1y">1 ano</option>
+            <option value="custom">Personalizado</option>
+            <option value="permanent">Permanente</option>
+          </select>
+        </label>
+        <div id="obs-expiry-custom" class="obs-expiry-custom hidden">
+          <input id="obs-expiry-amount" type="number" min="1" step="1" value="7" inputmode="numeric" aria-label="Quantidade">
+          <select id="obs-expiry-unit" aria-label="Unidade">
+            <option value="h">horas</option>
+            <option value="d" selected>dias</option>
+            <option value="m">meses</option>
+            <option value="y">anos</option>
+          </select>
+        </div>
+        <span id="obs-expiry-preview" class="muted"></span>
+      </div>
       <div id="obs-presets" class="obs-presets"></div>
       <p id="obs-warning" class="obs-warning hidden" role="status"></p>
       <div class="obs-actions">
         <button id="obs-generate" type="button">Gerar chave</button>
+        <button id="obs-reveal" class="ghost hidden" type="button">Visualizar</button>
         <button id="obs-revoke" class="ghost hidden" type="button">Revogar chave</button>
       </div>
       <div id="obs-share" class="obs-share hidden">
@@ -343,6 +378,26 @@
       <p id="obs-message" class="users-message hidden" role="status"></p>
       <div class="users-actions">
         <button id="obs-close" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="defaults-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="defaults-title">
+    <div class="users-card defaults-card">
+      <h2 id="defaults-title">Padrões do site</h2>
+      <p class="muted">Valem para quem ainda não personalizou. Quem já mexeu no navegador mantém a escolha; usuários veem a mudança ao recarregar.</p>
+      <div class="defaults-list">
+        <label><input id="defaults-grid-names" type="checkbox"> Mostrar nomes no grid</label>
+        <label><input id="defaults-chimes" type="checkbox"> Sons de entrada e saída</label>
+        <label><input id="defaults-gifs" type="checkbox"> GIFs da tela vazia</label>
+        <label><input id="defaults-theater-auto" type="checkbox"> Modo teatro automático</label>
+        <label><input id="defaults-viewer-counts" type="checkbox"> Mostrar contagem de espectadores no grid</label>
+      </div>
+      <p id="defaults-message" class="users-message hidden" role="status"></p>
+      <div class="users-actions">
+        <button id="defaults-save" type="button">Salvar</button>
+        <button id="defaults-reset" class="ghost" type="button">Restaurar de fábrica</button>
+        <button id="defaults-close" class="ghost" type="button">Fechar</button>
       </div>
     </div>
   </div>

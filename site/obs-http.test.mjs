@@ -125,7 +125,24 @@ test("conta gera chave, recebe as duas opções e publica no próprio nome", asy
     });
     assert.equal(made.status, 200);
     assert.match(made.json.key, /^[\w-]{40,}$/);
+    assert.ok(made.json.expAt > Date.now());
     assert.equal(made.json.presets.length, 8, "principal e rpg, RTMPS e RTMP local, duas opções cada");
+
+    const shown = await ask(server, {
+      method: "POST",
+      target: "/api/obs/reveal",
+      cookie: ana.cookie,
+      body: "{}",
+    });
+    assert.equal(shown.status, 200);
+    assert.equal(shown.json.key, made.json.key);
+    assert.equal(shown.json.expAt, made.json.expAt);
+
+    const statusAfter = await ask(server, { target: "/api/obs", cookie: ana.cookie });
+    assert.equal(statusAfter.status, 200);
+    assert.equal(statusAfter.json.hasKey, true);
+    assert.equal(statusAfter.json.canReveal, true);
+    assert.equal(statusAfter.json.expAt, made.json.expAt);
 
     const principal = made.json.presets.filter((item) => item.roomId === "principal");
     assert.equal(principal.length, 4);
@@ -256,6 +273,64 @@ test("convidado não gera chave e revogar encerra a autorização", async () => 
       token: made.json.key,
     });
     assert.equal(after.status, 401, "chave revogada não publica");
+  } finally {
+    server.close();
+  }
+});
+
+test("validade personalizada, permanente e rotação invalidam a anterior", async () => {
+  const server = await listen();
+  try {
+    const ana = await login(server, "ana", "senha-da-ana");
+    const permanent = await ask(server, {
+      method: "POST",
+      target: "/api/obs/key",
+      cookie: ana.cookie,
+      body: JSON.stringify({ permanent: true }),
+    });
+    assert.equal(permanent.status, 200);
+    assert.equal(permanent.json.expAt, 0);
+
+    const custom = await ask(server, {
+      method: "POST",
+      target: "/api/obs/key",
+      cookie: ana.cookie,
+      body: JSON.stringify({ amount: 1, unit: "h" }),
+    });
+    assert.equal(custom.status, 200);
+    assert.ok(custom.json.expAt > Date.now() + 59 * 60 * 1000);
+    assert.ok(custom.json.expAt <= Date.now() + 61 * 60 * 1000);
+
+    const oldKey = await mtxAuth(server, {
+      action: "publish",
+      path: "ana",
+      protocol: "rtmp",
+      token: permanent.json.key,
+    });
+    assert.equal(oldKey.status, 401, "a chave antiga perdeu validade na rotação");
+
+    const newKey = await mtxAuth(server, {
+      action: "publish",
+      path: "ana",
+      protocol: "rtmp",
+      token: custom.json.key,
+    });
+    assert.equal(newKey.status, 200);
+
+    for (const body of [
+      { amount: 0, unit: "h" },
+      { amount: 2, unit: "y" },
+      { amount: 13, unit: "m" },
+      { amount: 1, unit: "x" },
+    ]) {
+      const bad = await ask(server, {
+        method: "POST",
+        target: "/api/obs/key",
+        cookie: ana.cookie,
+        body: JSON.stringify(body),
+      });
+      assert.equal(bad.status, 400, `validade inválida deveria falhar: ${JSON.stringify(body)}`);
+    }
   } finally {
     server.close();
   }

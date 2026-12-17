@@ -64,7 +64,7 @@ test("com SITE_URL o cli imprime a mensagem pronta com o link completo", () => {
   const created = runWithEnv(dir, { SITE_URL: "https://live.exemplo.com/" }, "add", "ana");
   assert.match(created, /Mensagem pra mandar no WhatsApp:/);
   assert.match(created, /Ana, seu acesso do Spartan Live: https:\/\/live\.exemplo\.com\/p\/[A-Za-z0-9_-]{16,64}/);
-  assert.match(created, /Login: ana — a senha você define no link\. Vale 7 dias, uma vez só\. Site: https:\/\/live\.exemplo\.com/);
+  assert.match(created, /Login: ana — a senha você define no link de primeiro acesso\. Vale 24 horas, uma vez só\. Site: https:\/\/live\.exemplo\.com/);
   assert.equal(created.includes("192.168.0.10"), false, "sem endereço de exemplo furado");
 
   const renewed = run(dir, "link", "ana");

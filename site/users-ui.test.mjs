@@ -104,7 +104,7 @@ test("sem endereço do site a mensagem não inventa endereço", () => {
   const link = `https://live.exemplo.com/p/${"b".repeat(43)}`;
   const text = accountMessage(MESSAGE_INVITE, { name: "ana", link });
   assert.equal(text.includes("guarda o endereço"), false);
-  assert.ok(text.includes("O link vale *7 dias* e só abre *uma vez*."));
+  assert.ok(text.includes("O link de primeiro acesso vale *24 horas* e só abre *uma vez*."));
   assert.equal(accountMessage(MESSAGE_RESET, { name: "ana", link }).includes("Site:"), false);
 });
 
@@ -114,7 +114,7 @@ test("mensagem curta do terminal cabe em duas linhas", () => {
   const lines = text.split("\n");
   assert.equal(lines.length, 2);
   assert.equal(lines[0], `Ana, seu acesso do Spartan Live: ${link}`);
-  assert.match(lines[1], /^Login: ana — a senha você define no link\. Vale 7 dias, uma vez só\. Site: https:\/\/live\.exemplo\.com$/);
+  assert.match(lines[1], /^Login: ana — a senha você define no link de primeiro acesso\. Vale 24 horas, uma vez só\. Site: https:\/\/live\.exemplo\.com$/);
   assert.equal(accountMessage(MESSAGE_SHORT, { name: "ana", link }).includes("Site:"), false);
 });
 

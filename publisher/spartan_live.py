@@ -5238,10 +5238,10 @@ def explain_error(text):
         return "O servidor ainda não aceita esse apelido. Tenta de novo em alguns segundos."
     if "connection refused" in low or "timed out" in low or "i/o error" in low or "error number -10049" in low:
         return "Não consegui chegar no servidor. Confere o IP e se a porta 1935 está aberta."
+    if "auth" in low or "forbidden" in low or "401" in low or "403" in low:
+        return "O servidor recusou a transmissão. Confira a conta, a sala e o link."
     if "10053" in low or "error closing file" in low:
         return "A tela mudou e a captura caiu. Se não voltar sozinha, clica em Transmitir de novo."
-    if "auth" in low or "forbidden" in low or "401" in low or "403" in low:
-        return "O servidor recusou a transmissão."
     if "invalid audio channel" in low:
         return "Esse aparelho de som não aceitou a captura. Escolhe outro canal, ou deixa sem som."
     if "error opening output files: invalid argument" in low:
@@ -8805,7 +8805,71 @@ class App(QWidget):
         self._paint_audience_list()
 
 
+SINGLE_INSTANCE_MUTEX = "Local\\SpartanLive.Publisher"
+ERROR_ALREADY_EXISTS = 183
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def acquire_single_instance(name=SINGLE_INSTANCE_MUTEX):
+    """Cria o mutex nomeado e diz se outra instância já existe na sessão."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    ctypes.set_last_error(0)
+    handle = kernel32.CreateMutexW(None, False, name)
+    already = ctypes.get_last_error() == ERROR_ALREADY_EXISTS
+    if not handle:
+        return None, False
+    return handle, already
+
+
+def release_single_instance(handle):
+    if not handle:
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle(handle)
+
+
+def focus_existing_instance():
+    """Traz a janela existente para frente; se estiver na bandeja, restaura."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+
+    tray = user32.FindWindowW("Static", "SpartanLiveTray")
+    if tray:
+        user32.PostMessageW(tray, WM_TRAY, 0, WM_LBUTTONUP)
+    hwnd = user32.FindWindowW(None, "Spartan Live")
+    if hwnd:
+        user32.ShowWindow(hwnd, 9)
+        user32.SetForegroundWindow(hwnd)
+        return bool(tray or hwnd)
+    return False
+
+
+def ensure_single_instance(name=SINGLE_INSTANCE_MUTEX):
+    global _SINGLE_INSTANCE_HANDLE
+    handle, already = acquire_single_instance(name)
+    if already:
+        release_single_instance(handle)
+        focus_existing_instance()
+        return False
+    if handle:
+        _SINGLE_INSTANCE_HANDLE = handle
+    return True
+
+
 def main():
+    if not ensure_single_instance():
+        return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpartanLive.Publisher")
     except Exception:

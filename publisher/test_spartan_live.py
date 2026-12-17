@@ -83,6 +83,8 @@ from spartan_live import (
     monitor_within_ceiling,
     parse_quality,
     explain_error,
+    acquire_single_instance,
+    release_single_instance,
     prune_log_text,
     rtmp_url,
     parse_server,
@@ -792,6 +794,21 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("endereço do servidor", explain_error(entrada).lower())
         self.assertIn("aparelho de som", explain_error("Invalid audio channels").lower())
         self.assertIn("tela mudou", explain_error("[out#0/flv] Error closing file: Error number -10053 occurred").lower())
+        self.assertIn(
+            "recusou",
+            explain_error("[out#0/flv] Server error: authentication failed\nError closing file -10053").lower(),
+        )
+
+    def test_instancia_unica_usa_mutex_do_windows(self):
+        name = f"Local\\SpartanLive.Test.{os.getpid()}.{id(self)}"
+        first, already_first = acquire_single_instance(name)
+        self.assertTrue(first)
+        self.assertFalse(already_first)
+        second, already_second = acquire_single_instance(name)
+        self.assertTrue(second)
+        self.assertTrue(already_second)
+        release_single_instance(second)
+        release_single_instance(first)
 
     def test_microfone_nao_pega_a_saida_com_o_mesmo_nome(self):
         devices = [

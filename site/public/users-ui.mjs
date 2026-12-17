@@ -90,13 +90,13 @@ export function accountMessage(kind, { name = "", link = "", site = "" } = {}) {
   if (kind === MESSAGE_SHORT) {
     const tail = base ? ` Site: ${base}` : "";
     return `${who}, seu acesso do Spartan Live: ${url}\n` +
-      `Login: ${login} — a senha você define no link. Vale 7 dias, uma vez só.${tail}`;
+      `Login: ${login} — a senha você define no link de primeiro acesso. Vale 24 horas, uma vez só.${tail}`;
   }
 
   if (kind === MESSAGE_RESET) {
     return [
       `Oi, ${who}. Gerei uma senha nova pra sua conta do *Spartan Live*.`,
-      "A senha antiga parou de valer agora, e as sessões abertas caíram. Escolha a nova no link abaixo — vale *7 dias* e serve *uma vez*.",
+      "A senha antiga parou de valer agora, e as sessões abertas caíram. Escolha a nova no link abaixo — vale *24 horas* e serve *uma vez*.",
       `👉 ${url}`,
       base ? `*Login:* ${login}\nSite: ${base}` : `*Login:* ${login}`,
     ].join("\n\n");
@@ -108,9 +108,9 @@ export function accountMessage(kind, { name = "", link = "", site = "" } = {}) {
     `*Login:* ${login}\n*Senha:* você escolhe agora, no link abaixo (mínimo 8 caracteres).`,
     `👉 ${url}`,
     base
-      ? "O link vale *7 dias* e só abre *uma vez*. Se vencer, me pede outro.\n" +
+      ? "O link de primeiro acesso vale *24 horas* e só abre *uma vez*. Se vencer, me pede outro.\n" +
         `Depois de salvar a senha, guarda o endereço do site pra entrar direto: ${base}`
-      : "O link vale *7 dias* e só abre *uma vez*. Se vencer, me pede outro.",
+      : "O link de primeiro acesso vale *24 horas* e só abre *uma vez*. Se vencer, me pede outro.",
     "Se você também vai transmitir, o programa é o SpartanLive.exe — dá pra baixar dentro do site, em Ajustes.",
   ].join("\n\n");
 }

@@ -83,7 +83,7 @@ function ask(label) {
 function linkLine(token, name) {
   if (!SITE_URL) {
     return `Link de primeiro acesso: /p/${token}\n` +
-      "Abra no navegador com o endereço do site na frente. Vale 7 dias e uma vez.\n" +
+      "Abra no navegador com o endereço do site na frente. Vale 24 horas e uma vez.\n" +
       "Para sair a mensagem pronta, preencha SITE_URL no .env (ex.: SITE_URL=https://live.exemplo.com).";
   }
   return "Mensagem pra mandar no WhatsApp:\n" +

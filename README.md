@@ -123,7 +123,7 @@ O site entrega só esse arquivo, e só com sessão. No modo celular, antes de ba
 
 ### Uso
 
-O programa pede apelido, senha da conta, servidor, sala, tela ou janela/jogo, som do PC, microfone e a qualidade. Com a Página marcada, antes de abrir o vídeo ele confere a conta no site: se a senha não conferir, a live nem começa e aparece o aviso de que a conta ou a senha não conferem. O botão **Entrar**, ao lado do campo Senha, confere a conta no site antes: quando a conta confere, apelido, senha, Servidor e Restreamer somem e ficam o botão **Conta · apelido**, no canto de cima à esquerda, e a linha **Sala** com as salas que a conta pode usar. Se o usuário e a senha estiverem salvos, o programa tenta entrar sozinho ao abrir (sem popup em falha) e não inicia a live. O botão Conta tem **Servidor e Restreamer…** (para corrigir o endereço ou desmarcar a Página) e **Sair**. Sair apaga a senha guardada no computador e traz o formulário de volta; com a live no ar, ele pede para parar a transmissão primeiro. Conta ou senha erradas, tentativas demais e servidor fora do ar deixam o formulário à mostra. O padrão é 1080p 60. A janela é Qt 6 (PySide6), sem a barra do Windows, e abre em 580×840 no centro do monitor principal. Arrastar a faixa de cima move a janela. As bordas e os cantos redimensionam pelo próprio Windows. O botão maximizar guarda o tamanho anterior.
+O programa pede apelido, senha da conta, servidor, sala, tela ou janela/jogo, som do PC, microfone e a qualidade. Com a Página marcada, antes de abrir o vídeo ele confere a conta no site: se a senha não conferir, a live nem começa e aparece o aviso de que a conta ou a senha não conferem. O botão **Entrar**, ao lado do campo Senha, confere a conta no site antes: quando a conta confere, apelido, senha, Servidor e Restreamer somem e ficam o botão **Conta · apelido**, no canto de cima à esquerda, e a linha **Sala** com as salas que a conta pode usar. Se o usuário e a senha estiverem salvos, o programa tenta entrar sozinho ao abrir (sem popup em falha) e não inicia a live. O botão Conta tem **Servidor e Restreamer…** (para corrigir o endereço ou desmarcar a Página) e **Sair**. Sair apaga a senha guardada no computador e traz o formulário de volta; com a live no ar, ele pede para parar a transmissão primeiro. Conta ou senha erradas, tentativas demais e servidor fora do ar deixam o formulário à mostra. O padrão é 1080p 60. A janela é Qt 6 (PySide6), sem a barra do Windows, e abre em 580×840 no centro do monitor principal. Arrastar a faixa de cima move a janela. As bordas e os cantos redimensionam pelo próprio Windows. O botão maximizar guarda o tamanho anterior. O programa usa um mutex nomeado do Windows: abrir uma segunda instância não cria outra janela; a instância nova sai sem mensagem e traz a existente para frente, inclusive quando está na bandeja.
 
 O seletor **Tela** abre um painel visual com **miniaturas ao vivo** separadas em duas seções — **Telas** (`Tela 1 — ...`) e **Janelas e Programas** (`Janela: Título (jogo.exe)`) — com campo de busca no topo para filtrar pelo nome ou executável e botão **↻ Atualizar**. Na captura de janela/jogo, o programa usa *Windows Graphics Capture* e esconde a borda amarela com `IsBorderRequired = False`; essa API só existe do Windows 11 (build 20348) em diante. No Windows 10, onde a interface não existe, a janela vai pelo `PrintWindow` (`PW_RENDERFULLCONTENT`, com ponteiro real) para sair sem borda. Antes de escolher, ele faz uma prova de ~1 s com três quadros: se o `PrintWindow` volta com imagem e o custo médio por quadro cabe em dois quadros do fps pedido, a janela vai por ele, sem borda; se volta preto, falha ou passa disso, o WGC assume (aí com a borda amarela, mas sem risco de travar o jogo). A taxa é conferida de novo com a live no ar, em períodos de 2 s: dois períodos seguidos mais de 20% abaixo do fps pedido e o WGC assume sozinho. Isso existe porque no fullhd o quadro pode não caber no intervalo de 60 fps e a transmissão vira taxa variável: o GOP de 60 quadros estica para 1,5 s, as partes do HLS desmontam e o vídeo enrosca para todo mundo. A cópia do quadro para a live usa `BitBlt` quando a janela já tem o tamanho final e `StretchBlt` em `COLORONCOLOR` na redução — no 1080p medido, `HALFTONE` custava 36 a 43 ms por quadro (teto de ~25 fps) contra 16 a 22 ms do `COLORONCOLOR`. A escolha fica guardada por programa em `borda_exes` no `config.json`, e a caixa **Sem a borda amarela**, que aparece só quando o alvo é janela/jogo, força o caminho sem borda. Se o `PrintWindow` parar de dar quadro no meio da live, o WGC volta sozinho para a imagem não ficar preta. Só cai no `PrintWindow` (`PW_RENDERFULLCONTENT`, com ponteiro real) quando o WGC não abre de jeito nenhum, ou quando abre e fica cerca de 1 s sem quadro. Em PC com placa dedicada e iGPU, o WGC abre o Direct3D na dedicada (mais VRAM). A abertura de janela espera até 10 s pelo primeiro horário do ffmpeg; tela inteira continua em 4 s. Ao trocar de tela, de janela ou de qualidade, a sessão anterior é fechada (`IClosable.Close`) antes de soltar o Direct3D. Sem esse fechamento, cada troca deixava as threads e a memória da sessão antiga dentro do Spartan Live. A troca não espera essa limpeza: o ffmpeg anterior é encerrado e a captura nova começa em seguida. O processo de ffmpeg que já morreu é descartado à parte, sem fechar o cano da imagem nem o do som que estão no ar.
 
@@ -203,9 +203,9 @@ No celular a tela é outra: vídeo na área, ☰ abre a lista pela esquerda e a 
 
 Em cada nome da lista, o apelido fica no centro. A linha do olho, da ampulheta e do infinito já ocupa o lugar dela o tempo todo, para o botão não mudar de tamanho. Sem ninguém assistindo, o nome fica no centro da caixa. Com alguém, o nome sobe para a linha dele e os ícones ficam na de baixo. Cada marca só aparece se o número for maior que zero.
 
-Sem ninguém ao vivo, a área mostra uma figurinha triste, entre as 12 de `site/public/gifs/sad-1.webp` a `sad-12.webp`. Com gente ao vivo e a grade vazia, mostra uma figurinha feliz, entre as 12 de `happy-1.webp` a `happy-12.webp`. São WebP animado, e o site lê a duração de cada quadro dentro do arquivo. Cada figurinha toca a animação 5 vezes e, na hora, entra a próxima da mesma lista. No fim, volta à primeira. As duas listas não se misturam. O navegador lembra em qual figurinha cada lista parou.
+Sem ninguém ao vivo, a área mostra uma figurinha triste, entre as 12 de `site/public/gifs/sad-1.webp` a `sad-12.webp`, quando os GIFs estão ligados. Com gente ao vivo e a grade vazia, mostra uma figurinha feliz, entre as 12 de `happy-1.webp` a `happy-12.webp`. Com os GIFs desligados, os dois casos mostram só o texto, centralizado nos dois eixos. São WebP animado, e o site lê a duração de cada quadro dentro do arquivo. Cada figurinha toca a animação 5 vezes e, na hora, entra a próxima da mesma lista. No fim, volta à primeira. As duas listas não se misturam. O navegador lembra em qual figurinha cada lista parou.
 
-O modo teatro, na engrenagem ou na tecla T, esconde o topo na hora. Com uma live tocando e o mouse parado por 30 segundos, o teatro entra sozinho. Com o menu de lives fixado, o automático não entra. A tecla T continua. No teatro manual, encostar no topo mostra a faixa. Esc sai do teatro. Quando entra uma live nova com a lista lateral oculta (modo teatro manual ou automático, tela cheia da grade ou tela cheia de um player), aparece um balão no canto superior esquerdo por 5 segundos, um por vez, sem encavalar. Enquanto ele está na tela, o mouse não abre a faixa de cima e não tira o teatro; as lives continuam. A lista de lives só abre no ☰. O mouse em cima do balão pausa a contagem, e ao sair ela continua de onde parou. Clicar no texto abre a live e dá play. O X fecha só o aviso e a interface volta ao normal. O volume de cada apelido fica no navegador. No quadro e na lista, o olho conta quem entrou com a senha, a ampulheta quem entrou pelo link temporário e o infinito quem entrou pelo link permanente. Em Ajustes dá para ocultar ou ativar os nomes no topo de cada quadro da grade. Picture-in-picture fica no controle do player.
+O modo teatro, na engrenagem ou na tecla T, esconde o topo na hora. Com uma live tocando e o mouse parado por 30 segundos, o teatro entra sozinho quando o padrão de teatro automático está ligado (padrão do admin ou preferência local). Com o menu de lives fixado, o automático não entra. A tecla T continua. No teatro manual, encostar no topo mostra a faixa. Esc sai do teatro. Quando entra uma live nova com a lista lateral oculta (modo teatro manual ou automático, tela cheia da grade ou tela cheia de um player), aparece um balão no canto superior esquerdo por 5 segundos, um por vez, sem encavalar. Enquanto ele está na tela, o mouse não abre a faixa de cima e não tira o teatro; as lives continuam. A lista de lives só abre no ☰. O mouse em cima do balão pausa a contagem, e ao sair ela continua de onde parou. Clicar no texto abre a live e dá play. O X fecha só o aviso e a interface volta ao normal. O volume de cada apelido fica no navegador. No quadro e na lista, o olho conta quem entrou com a senha, a ampulheta quem entrou pelo link temporário e o infinito quem entrou pelo link permanente. Em Ajustes dá para ocultar ou ativar os nomes no topo de cada quadro da grade. Picture-in-picture fica no controle do player.
 
 Um apelido na lista coloca o quadro parado. O vídeo só baixa no play. Clicar de novo no apelido, ou no X do quadro, remove o player. O X não encerra a transmissão.
 
@@ -274,6 +274,13 @@ com senha gera a própria chave em **Ajustes → Conta → OBS Studio**. O admin
 entregar chave: ele controla quem publica ao criar a conta e liberar a sala. Redefinir a
 senha de uma conta revoga a chave OBS dela.
 
+A chave é rotativa: gerar uma nova substitui a anterior e derruba a live que estava
+usando a antiga. O dono pode clicar em **Visualizar** para ver a chave atual sem gerar
+outra. A validade padrão é 7 dias, com atalhos de 3h a 1 ano, campo personalizado (horas,
+dias, meses ou anos) e Permanente; ao expirar, novas publicações são recusadas e a live
+ativa é encerrada. Chaves criadas antes do Visualizar continuam valendo como
+permanentes, mas só podem ser mostradas depois de gerar uma nova.
+
 Ao gerar a chave, o site mostra duas opções prontas com a mesma chave, para não precisar
 editar URL:
 
@@ -340,11 +347,30 @@ Se o OBS não conectar:
 - Se a chave foi revogada ou a senha redefinida, gere uma nova em
   **Ajustes → Conta → OBS Studio**.
 
+## Preferências e padrão do admin
+
+O admin define em **Ajustes → Pessoas → Padrões do site** cinco padrões: mostrar nomes no
+grid, sons de entrada/saída, GIFs da tela vazia, modo teatro automático e contagem de
+espectadores no grid. Isso vale para quem ainda não personalizou e para contas/visitantes
+novos; quem já mexeu no navegador mantém a própria escolha. Os padrões ficam em
+`settings.json`, no volume `spartan-viewer`.
+
+Cada pessoa pode mudar essas cinco opções no próprio navegador. **Usar padrão do admin**
+apaga só essas escolhas locais e volta a seguir o servidor; não apaga conta, volume por
+amigo, modo PC/celular, apelido, lista fixada nem índice dos GIFs. O admin ainda tem
+**Restaurar de fábrica** para voltar os cinco padrões para “ligado”.
+
+Os GIFs da tela vazia têm caixa de tamanho fixo e o texto fica ancorado abaixo; quando os
+GIFs são desligados, eles somem e o texto fica centralizado no espaço. Os ícones de
+espectadores no grid são clicáveis para conta com senha e abrem a lista já naquela live,
+sem acionar o player; convidado não acessa a lista. Todos os botões de copiar mostram
+“Copiado!” por alguns segundos, ou “Não copiou” quando a área de transferência falha.
+
 ## Contas
 
 Cada pessoa tem a própria conta em `users.json`, no volume `spartan-viewer`, com papel de admin ou de usuário. Na instalação nova, o admin é o `VIEWER_USER` (por padrão `spartan`), com senha sorteada e troca obrigatória no primeiro login. Qualquer conta com senha assiste a grade; **Pessoas → Contas de acesso** só abre para o admin. Para dar acesso a uma sala, use **Pessoas → Salas → Membros**; a conta pode estar em várias salas e cai em “sem acesso” se não estiver em nenhuma.
 
-O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsculo, 2 a 24 caracteres, letras, números, `_` e `-`. A conta nasce **sem senha** e não entra no site nem publica até usar o link. O botão **Copiar link** pega o endereço `/p/...`, que vale 7 dias e serve uma vez só: a página pede a senha nova (mínimo 8, diferente do nome da conta e fora da lista de senhas óbvias) e já entra logada.
+O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsculo, 2 a 24 caracteres, letras, números, `_` e `-`. A conta nasce **sem senha** e não entra no site nem publica até usar o link. O botão **Copiar link** pega o endereço `/p/...`, que vale 24 horas e serve uma vez só: a página pede a senha nova (mínimo 8, diferente do nome da conta e fora da lista de senhas óbvias) e já entra logada.
 
 Ao lado dele, **Copiar mensagem** copia esse mesmo link dentro de um texto pronto para WhatsApp: na conta nova, explica o que é o site, o login, o prazo do link e que quem também for transmitir baixa o `SpartanLive.exe` dentro do site; no link novo de quem perdeu a senha, avisa que a senha antiga parou de valer e que as sessões abertas caíram. Quem só assiste continua entrando por link de convite (`/v/...`), que não abre transmissão.
 
@@ -360,10 +386,12 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 
 A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos.
 
-A chave OBS é sorteada com 32 bytes, fica em `users.json` apenas como SHA-256 e é
-mostrada uma vez. Ela não é a senha da conta, só autoriza publicar no caminho da própria
-conta e nas salas liberadas, e o reset de senha do admin revoga a chave. Publicar com
-OBS exige a mesma proteção de RTMPS da 1936; a 1935 fica para a LAN.
+A chave OBS é sorteada com 32 bytes, fica em `users.json` como hash SHA-256 para
+autenticar e também criptografada para o dono poder usar **Visualizar**. Ela não é a
+senha da conta, só autoriza publicar no caminho da própria conta e nas salas liberadas,
+tem validade configurável (padrão 7 dias, até 1 ano ou permanente) e o reset de senha do
+admin revoga a chave. Publicar com OBS exige a mesma proteção de RTMPS da 1936; a 1935
+fica para a LAN.
 
 Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto de publicação e o comando do `ffmpeg` não carrega a senha. O `.exe` antigo usa senha só no modo legado (RTMP 1935). O login e os avisos nunca caem para HTTP em domínio público. O `.env` fica `600`. A API do NPM entrega a chave privada de certificados customizados para qualquer admin: apague contas temporárias e não guarde chaves em arquivo/chat.
 
@@ -385,6 +413,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **117 testes do site** e **65 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **121 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

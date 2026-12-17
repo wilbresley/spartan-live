@@ -71,6 +71,43 @@ const roomApi = (path) => `${ROOM_BASE}${path}`;
 let accessibleRooms = [];
 let currentRoomId = ROOM_SLUG || "principal";
 
+const DEFAULT_SITE_SETTINGS = {
+  gridNames: true,
+  chimes: true,
+  gifs: true,
+  theaterAuto: true,
+  viewerCounts: true,
+};
+let siteDefaults = { ...DEFAULT_SITE_SETTINGS };
+const GIFS_KEY = "spartan-live-gifs";
+const THEATER_AUTO_KEY = "spartan-live-theater-auto";
+const VIEWER_COUNTS_KEY = "spartan-live-viewer-counts";
+const PREF_STORAGE_KEYS = ["spartan-live-chimes", "spartan-live-grid-names", GIFS_KEY, THEATER_AUTO_KEY, VIEWER_COUNTS_KEY];
+
+function prefEnabled(storageKey, defaultKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw !== null) return raw !== "off";
+  } catch { /* sem armazenamento */ }
+  return siteDefaults[defaultKey] !== false;
+}
+
+function setPref(storageKey, on) {
+  try { localStorage.setItem(storageKey, on ? "on" : "off"); } catch { /* sem armazenamento */ }
+}
+
+function gifsEnabled() {
+  return prefEnabled(GIFS_KEY, "gifs");
+}
+
+function theaterAutoEnabled() {
+  return prefEnabled(THEATER_AUTO_KEY, "theaterAuto");
+}
+
+function viewerCountsVisible() {
+  return prefEnabled(VIEWER_COUNTS_KEY, "viewerCounts");
+}
+
 const loginView = document.querySelector("#login-view");
 const passwordView = document.querySelector("#password-view");
 const appView = document.querySelector("#app-view");
@@ -325,6 +362,12 @@ function paintMobileSettings() {
   if (chimeVal) chimeVal.textContent = chimesEnabled() ? "Ligados" : "Desligados";
   const namesVal = document.querySelector("#m-set-names-val");
   if (namesVal) namesVal.textContent = gridNamesVisible() ? "Visíveis" : "Ocultos";
+  const gifsVal = document.querySelector("#m-set-gifs-val");
+  if (gifsVal) gifsVal.textContent = gifsEnabled() ? "Ligados" : "Desligados";
+  const theaterAutoVal = document.querySelector("#m-set-theater-auto-val");
+  if (theaterAutoVal) theaterAutoVal.textContent = theaterAutoEnabled() ? "Ligado" : "Desligado";
+  const viewerCountsVal = document.querySelector("#m-set-viewer-counts-val");
+  if (viewerCountsVal) viewerCountsVal.textContent = viewerCountsVisible() ? "Visível" : "Oculta";
   const modeBtn = document.querySelector("#m-set-mode");
   if (modeBtn) {
     const onMobile = isMobileView();
@@ -475,6 +518,10 @@ function stopEmptyRotate() {
 }
 
 function armGifCarousel(mode) {
+  if (!gifsEnabled()) {
+    stopEmptyRotate();
+    return;
+  }
   if (gifCarouselMode === mode) return;
   gifCarouselMode = mode;
   const token = ++gifCarouselToken;
@@ -498,14 +545,28 @@ function armGifCarousel(mode) {
 }
 
 function startEmptyRotate() {
+  if (!gifsEnabled()) {
+    stopEmptyRotate();
+    return;
+  }
   armGifCarousel(currentEmptyMode === "happy" ? "happy" : "sad");
+}
+
+function paintGifPreference() {
+  const on = gifsEnabled();
+  empty?.classList.toggle("is-text-only", !on);
+  if (!on) {
+    stopEmptyRotate();
+    return;
+  }
+  if (empty && !empty.classList.contains("hidden")) startEmptyRotate();
 }
 
 if (emptyGif) {
   emptyGif.addEventListener("error", () => emptyGif.classList.add("is-broken"));
   emptyGif.addEventListener("load", () => emptyGif.classList.remove("is-broken"));
   advanceSadGif();
-  startEmptyRotate();
+  paintGifPreference();
 }
 
 const VOLUME_MAP_KEY = "spartan-live-peer-volumes";
@@ -736,7 +797,7 @@ window.addEventListener("focus", () => {
 });
 
 function chimesEnabled() {
-  try { return localStorage.getItem(CHIME_KEY) !== "off"; } catch { return true; }
+  return prefEnabled(CHIME_KEY, "chimes");
 }
 
 function paintChimeButton() {
@@ -750,7 +811,7 @@ function paintChimeButton() {
 const GRID_NAMES_KEY = "spartan-live-grid-names";
 
 function gridNamesVisible() {
-  try { return localStorage.getItem(GRID_NAMES_KEY) !== "off"; } catch { return true; }
+  return prefEnabled(GRID_NAMES_KEY, "gridNames");
 }
 
 function paintGridNamesButton() {
@@ -759,6 +820,56 @@ function paintGridNamesButton() {
   gridNamesButton.textContent = on ? "Ocultar nomes no grid" : "Ativar nomes no grid";
   gridNamesButton.classList.toggle("is-off", !on);
   appView.classList.toggle("hide-peer-names", !on);
+}
+
+function paintGifButton() {
+  const button = document.querySelector("#gifs");
+  if (!button) return;
+  const on = gifsEnabled();
+  button.textContent = on ? "GIFs da tela vazia: ligados" : "GIFs da tela vazia: desligados";
+  button.classList.toggle("is-off", !on);
+}
+
+function paintViewerCountsButton() {
+  const button = document.querySelector("#viewer-counts");
+  const on = viewerCountsVisible();
+  if (button) {
+    button.textContent = on ? "Contagem no grid: visível" : "Contagem no grid: oculta";
+    button.classList.toggle("is-off", !on);
+  }
+  appView.classList.toggle("hide-viewer-counts", !on);
+}
+
+function restoreSitePreferences() {
+  for (const key of PREF_STORAGE_KEYS) {
+    try { localStorage.removeItem(key); } catch { /* sem armazenamento */ }
+  }
+  applySitePreferences();
+}
+
+function applySitePreferences() {
+  paintChimeButton();
+  paintGridNamesButton();
+  paintGifButton();
+  paintViewerCountsButton();
+  paintGifPreference();
+  tickTheater();
+  paintMobileSettings();
+}
+
+async function loadSiteSettings() {
+  try {
+    const response = await fetch("/api/settings", { credentials: "same-origin" });
+    if (response.ok) {
+      const data = await response.json();
+      for (const key of Object.keys(DEFAULT_SITE_SETTINGS)) {
+        if (typeof data?.[key] === "boolean") siteDefaults[key] = data[key];
+      }
+    }
+  } catch {
+    /* offline: mantém os padrões ligados */
+  }
+  applySitePreferences();
 }
 
 function stopActiveChime() {
@@ -1069,12 +1180,12 @@ function paintAudienceList() {
   }
 }
 
-async function openAudience() {
+async function openAudience(liveName = "") {
   if (viewerRole === "guest") return;
   try {
     const data = await api(roomApi("/api/audience"));
     audienceCache = Array.isArray(data.lives) ? data.lives : [];
-    audienceLive = "";
+    audienceLive = liveName && audienceCache.some((live) => live.name === liveName) ? liveName : "";
     audiencePop.classList.remove("hidden");
     paintAudienceList();
   } catch (error) {
@@ -1445,16 +1556,19 @@ function showVideo() {
   empty.classList.toggle("hidden", watching);
   videoContainer.classList.toggle("hidden", !watching);
   if (!watching) {
+    const showGifs = gifsEnabled();
     if (anyoneOnline) {
       if (emptyText) {
         emptyText.textContent = "Tem gente ao vivo. Abre o menu e escolhe uma live.";
       }
-      if (currentEmptyMode !== "happy") advanceHappyGif();
+      if (showGifs && currentEmptyMode !== "happy") advanceHappyGif();
     } else {
       if (emptyText) emptyText.textContent = "Ninguém está transmitindo agora.";
-      if (currentEmptyMode !== "sad") advanceSadGif();
+      if (showGifs && currentEmptyMode !== "sad") advanceSadGif();
     }
-    startEmptyRotate();
+    empty?.classList.toggle("is-text-only", !showGifs);
+    if (showGifs) startEmptyRotate();
+    else stopEmptyRotate();
   } else {
     stopEmptyRotate();
   }
@@ -1578,7 +1692,7 @@ function refreshGrid() {
   paintMobileChrome();
 }
 
-function paintAudience(holder, viewers, guests, permanent = 0) {
+function paintAudience(holder, viewers, guests, permanent = 0, opts = {}) {
   const marks = audienceMarks(viewers, guests, permanent);
   holder.replaceChildren();
   if (!marks) {
@@ -1587,7 +1701,17 @@ function paintAudience(holder, viewers, guests, permanent = 0) {
   }
   holder.classList.remove("hidden");
   for (const text of marks.split("  ")) {
-    const badge = document.createElement("span");
+    const badge = opts.clickable ? document.createElement("button") : document.createElement("span");
+    if (opts.clickable) {
+      badge.type = "button";
+      badge.className = "audience-badge";
+      badge.setAttribute("aria-label", `Ver quem está assistindo ${opts.liveName || "esta live"}`);
+      badge.title = "Ver quem está assistindo";
+      badge.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openAudience(opts.liveName || "");
+      });
+    }
     badge.textContent = text;
     holder.append(badge);
   }
@@ -2483,7 +2607,12 @@ async function refresh() {
       catalog.set(name, phase.entry);
       const peer = peers.get(name);
       if (Number.isFinite(phase.entry.readyAt) && peer) peer.readyAt = phase.entry.readyAt;
-      if (peer?.viewersBadge) paintAudience(peer.viewersBadge, viewers, guests, permanent);
+      if (peer?.viewersBadge) {
+        paintAudience(peer.viewersBadge, viewers, guests, permanent, {
+          clickable: viewerRole !== "guest" && viewerCountsVisible(),
+          liveName: stream.name,
+        });
+      }
       const posterStamp = Number(phase.entry.thumbAt) || 0;
       if (peer?.poster && posterStamp && peer.posterStamp !== posterStamp) {
         peer.posterStamp = posterStamp;
@@ -2711,7 +2840,7 @@ function tickTheater() {
     theaterState,
     anyPlayingPeer(),
     Date.now(),
-    theaterAutoIdleMs(pointerCanHover(), Boolean(railState.pinned)),
+    theaterAutoEnabled() ? theaterAutoIdleMs(pointerCanHover(), Boolean(railState.pinned)) : Number.POSITIVE_INFINITY,
   );
   if (next.auto !== theaterState.auto || next.manual !== theaterState.manual) {
     theaterState = next;
@@ -2919,6 +3048,22 @@ document.querySelector("#m-set-names")?.addEventListener("click", () => {
   gridNamesButton?.click();
   paintMobileSettings();
 });
+document.querySelector("#m-set-gifs")?.addEventListener("click", () => {
+  document.querySelector("#gifs")?.click();
+  paintMobileSettings();
+});
+document.querySelector("#m-set-theater-auto")?.addEventListener("click", () => {
+  setPref(THEATER_AUTO_KEY, !theaterAutoEnabled());
+  tickTheater();
+  paintMobileSettings();
+});
+document.querySelector("#m-set-viewer-counts")?.addEventListener("click", () => {
+  document.querySelector("#viewer-counts")?.click();
+  paintMobileSettings();
+});
+document.querySelector("#m-set-restore-prefs")?.addEventListener("click", () => {
+  restoreSitePreferences();
+});
 
 document.querySelector("#m-set-play-all")?.addEventListener("click", () => {
   void playAllLives();
@@ -3025,19 +3170,41 @@ videoContainer.addEventListener("fullscreenchange", () => {
   else videoContainer.classList.remove("grid-hot");
 });
 
-document.querySelector("#chimes").addEventListener("click", (event) => {
+document.querySelector("#chimes")?.addEventListener("click", (event) => {
   event.stopPropagation();
-  try { localStorage.setItem(CHIME_KEY, chimesEnabled() ? "off" : "on"); } catch { /* o navegador não guardou */ }
+  setPref(CHIME_KEY, !chimesEnabled());
   paintChimeButton();
+  paintMobileSettings();
 });
 
 if (gridNamesButton) {
   gridNamesButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    try { localStorage.setItem(GRID_NAMES_KEY, gridNamesVisible() ? "off" : "on"); } catch { /* o navegador não guardou */ }
+    setPref(GRID_NAMES_KEY, !gridNamesVisible());
     paintGridNamesButton();
+    paintMobileSettings();
   });
 }
+
+document.querySelector("#gifs")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setPref(GIFS_KEY, !gifsEnabled());
+  paintGifButton();
+  paintGifPreference();
+  paintMobileSettings();
+});
+
+document.querySelector("#viewer-counts")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setPref(VIEWER_COUNTS_KEY, !viewerCountsVisible());
+  paintViewerCountsButton();
+  paintMobileSettings();
+});
+
+document.querySelector("#restore-prefs")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  restoreSitePreferences();
+});
 
 document.addEventListener("click", (event) => {
   if (isMobileView()) return;
@@ -3079,21 +3246,8 @@ logoutButton.addEventListener("click", async () => {
 async function copyGuestPath(path, button) {
   if (!path || !button) return;
   const url = new URL(path, location.origin).href;
-  try {
-    await navigator.clipboard.writeText(url);
-  } catch {
-    const input = document.createElement("textarea");
-    input.value = url;
-    document.body.append(input);
-    input.select();
-    document.execCommand("copy");
-    input.remove();
-  }
-  button.textContent = "Copiado";
-  window.clearTimeout(guestCopyTimer);
-  guestCopyTimer = window.setTimeout(() => {
-    button.textContent = "Copiar";
-  }, 2000);
+  const ok = await copyText(url);
+  flashCopyButton(button, ok, "Copiar");
 }
 
 function askRevoke(kind) {
@@ -3252,8 +3406,8 @@ function showUsersLink(name, path, kind = MESSAGE_INVITE) {
     return;
   }
   usersLinkFor.textContent = kind === MESSAGE_RESET
-    ? `Senha nova de ${name} (vale 7 dias e só abre uma vez)`
-    : `Link de primeiro acesso de ${name} (vale 7 dias e só abre uma vez)`;
+    ? `Senha nova de ${name} (vale 24 horas e só abre uma vez)`
+    : `Link de primeiro acesso de ${name} (vale 24 horas e só abre uma vez)`;
   usersLinkUrl.value = url;
   usersLinkText = accountMessage(kind, { name, link: url, site: location.origin });
   usersLinkMessage?.classList.toggle("hidden", !usersLinkText);
@@ -3341,7 +3495,7 @@ async function resetAccount(name) {
     window.clearTimeout(usersArmTimer);
     await loadUsers();
     showUsersLink(name, data.path, MESSAGE_RESET);
-    sayUsers(`Link novo de ${name}. Vale 7 dias e só abre uma vez.`);
+    sayUsers(`Link novo de ${name}. Vale 24 horas e só abre uma vez.`);
   } catch (error) {
     sayUsers(error.message || "Não consegui gerar o link.");
   }
@@ -3426,27 +3580,38 @@ async function copyText(text) {
   }
 }
 
-function flashUsersCopy(button, label) {
+function flashCopyButton(button, ok, defaultLabel = "", okLabel = "Copiado!") {
   if (!button) return;
-  button.textContent = label;
-  window.clearTimeout(usersCopyTimer);
-  usersCopyTimer = window.setTimeout(() => {
-    if (usersLinkCopy) usersLinkCopy.textContent = "Copiar link";
-    if (usersLinkMessage) usersLinkMessage.textContent = "Copiar mensagem";
+  const base = defaultLabel || button.dataset.copyDefault || button.textContent;
+  button.dataset.copyDefault = base;
+  button.textContent = ok ? okLabel : "Não copiou";
+  button.classList.toggle("copy-ok", ok);
+  button.classList.toggle("copy-fail", !ok);
+  button.setAttribute("aria-live", "polite");
+  window.clearTimeout(button._copyTimer);
+  button._copyTimer = window.setTimeout(() => {
+    button.textContent = base;
+    button.classList.remove("copy-ok", "copy-fail");
   }, 2000);
 }
 
 usersLinkCopy?.addEventListener("click", async () => {
   const url = usersLinkUrl?.value || "";
   if (!url) return;
-  if (await copyText(url)) flashUsersCopy(usersLinkCopy, "Link copiado");
-  else sayUsers("Não consegui copiar o link. Selecione o campo e copie à mão.");
+  if (await copyText(url)) flashCopyButton(usersLinkCopy, true, "Copiar link");
+  else {
+    flashCopyButton(usersLinkCopy, false, "Copiar link");
+    sayUsers("Não consegui copiar o link. Selecione o campo e copie à mão.");
+  }
 });
 
 usersLinkMessage?.addEventListener("click", async () => {
   if (!usersLinkText) return;
-  if (await copyText(usersLinkText)) flashUsersCopy(usersLinkMessage, "Mensagem copiada");
-  else sayUsers("Não consegui copiar a mensagem. Copie o link e mande com suas palavras.");
+  if (await copyText(usersLinkText)) flashCopyButton(usersLinkMessage, true, "Copiar mensagem");
+  else {
+    flashCopyButton(usersLinkMessage, false, "Copiar mensagem");
+    sayUsers("Não consegui copiar a mensagem. Copie o link e mande com suas palavras.");
+  }
 });
 
 document.querySelector("#m-set-users")?.addEventListener("click", openUsers);
@@ -3469,7 +3634,13 @@ const obsRoomSelect = document.querySelector("#obs-room");
 const obsPresetsBox = document.querySelector("#obs-presets");
 const obsWarning = document.querySelector("#obs-warning");
 const obsGenerate = document.querySelector("#obs-generate");
+const obsReveal = document.querySelector("#obs-reveal");
 const obsRevoke = document.querySelector("#obs-revoke");
+const obsExpiryPreset = document.querySelector("#obs-expiry-preset");
+const obsExpiryCustom = document.querySelector("#obs-expiry-custom");
+const obsExpiryAmount = document.querySelector("#obs-expiry-amount");
+const obsExpiryUnit = document.querySelector("#obs-expiry-unit");
+const obsExpiryPreview = document.querySelector("#obs-expiry-preview");
 const obsShare = document.querySelector("#obs-share");
 const obsShareTemp = document.querySelector("#obs-share-temp");
 const obsSharePerm = document.querySelector("#obs-share-perm");
@@ -3522,7 +3693,9 @@ function obsPresetRow(label, value, canCopy) {
   copy.textContent = "Copiar";
   copy.disabled = !canCopy || !value;
   copy.addEventListener("click", async () => {
-    if (await copyText(value)) sayObs(`${label} copiado.`);
+    const ok = await copyText(value);
+    flashCopyButton(copy, ok, "Copiar");
+    if (ok) sayObs(`${label} copiado.`);
     else sayObs("Não consegui copiar. Selecione o campo e copie à mão.");
   });
   row.append(name, input, copy);
@@ -3562,24 +3735,106 @@ function paintObsPresets() {
   }
 }
 
+function obsExpiryRequest() {
+  const value = obsExpiryPreset?.value || "7d";
+  if (value === "permanent") return { permanent: true };
+  if (value === "custom") {
+    return {
+      amount: Number(obsExpiryAmount?.value || 0),
+      unit: obsExpiryUnit?.value || "d",
+    };
+  }
+  const presets = {
+    "3h": [3, "h"],
+    "6h": [6, "h"],
+    "12h": [12, "h"],
+    "24h": [24, "h"],
+    "7d": [7, "d"],
+    "30d": [30, "d"],
+    "1y": [1, "y"],
+  };
+  const pair = presets[value] || [7, "d"];
+  return { amount: pair[0], unit: pair[1] };
+}
+
+function obsAddMonths(ms, months) {
+  const date = new Date(ms);
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + months);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, last));
+  return date.getTime();
+}
+
+function obsAddYears(ms, years) {
+  const date = new Date(ms);
+  const day = date.getDate();
+  date.setDate(1);
+  date.setFullYear(date.getFullYear() + years);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, last));
+  return date.getTime();
+}
+
+function obsExpiryPreviewText(now = Date.now()) {
+  const req = obsExpiryRequest();
+  if (req.permanent) return "Não expira; vale até você revogar ou gerar outra.";
+  const amount = Number(req.amount);
+  const unit = req.unit;
+  if (!Number.isInteger(amount) || amount < 1) return "Informe uma duração inteira maior que zero.";
+  let exp;
+  if (unit === "h") exp = now + amount * 3600000;
+  else if (unit === "d") exp = now + amount * 86400000;
+  else if (unit === "m") exp = obsAddMonths(now, amount);
+  else if (unit === "y") exp = obsAddYears(now, amount);
+  else return "Unidade inválida.";
+  if (unit === "h" && amount * 3600000 > 366 * 86400000) return "Validade máxima de 1 ano.";
+  if (unit === "d" && amount * 86400000 > 366 * 86400000) return "Validade máxima de 1 ano.";
+  if (unit === "m" && amount > 12) return "Validade máxima de 12 meses.";
+  if (unit === "y" && amount > 1) return "Validade máxima de 1 ano.";
+  return `Expira em ${new Date(exp).toLocaleString("pt-BR")}.`;
+}
+
+function paintObsExpiry() {
+  const custom = obsExpiryPreset?.value === "custom";
+  obsExpiryCustom?.classList.toggle("hidden", !custom);
+  if (obsExpiryPreview) obsExpiryPreview.textContent = obsExpiryPreviewText();
+}
+
 function paintObs() {
   if (!obsPop) return;
   const room = obsCurrentRoom();
   const keyAt = Number(obsData?.keyAt) || 0;
+  const expAt = Number(obsData?.expAt) || 0;
+  const expired = expAt > 0 && Date.now() >= expAt;
   if (obsStatus) {
     if (obsData?.hasKey) {
       const when = keyAt ? new Date(keyAt).toLocaleString("pt-BR") : "agora";
-      obsStatus.textContent =
-        `Chave ativa desde ${when}. ` +
-        (obsKey
-          ? "Copie abaixo; ela não será mostrada de novo depois de recarregar a página."
-          : "Para ver o endereço, gere uma nova chave.");
+      const validity = expAt === 0
+        ? "Chave permanente."
+        : expired
+          ? `Chave expirada em ${new Date(expAt).toLocaleString("pt-BR")}. Gere uma nova.`
+          : `Chave ativa até ${new Date(expAt).toLocaleString("pt-BR")}.`;
+      let hint = "";
+      if (!expired) {
+        if (obsKey) hint = " Copie abaixo; a chave atual pode ser vista de novo pelo botão Visualizar.";
+        else if (obsData?.canReveal) hint = " Clique em Visualizar para ver a chave atual.";
+        else hint = " Essa chave foi criada antes do Visualizar; gere uma nova para poder vê-la.";
+      }
+      obsStatus.textContent = `Criada em ${when}. ${validity}${hint}`;
     } else {
-      obsStatus.textContent = "Nenhuma chave ativa. Gere uma para configurar o OBS.";
+      obsStatus.textContent = "Nenhuma chave ativa. Escolha a validade e gere uma para configurar o OBS.";
     }
   }
   if (obsGenerate) obsGenerate.textContent = obsData?.hasKey ? "Gerar nova chave" : "Gerar chave";
+  if (obsReveal) {
+    obsReveal.classList.toggle("hidden", !obsData?.hasKey || expired);
+    obsReveal.disabled = !obsData?.canReveal || expired;
+    obsReveal.title = obsData?.canReveal ? "Mostrar a chave atual" : "Essa chave antiga não pode ser mostrada";
+  }
   obsRevoke?.classList.toggle("hidden", !obsData?.hasKey);
+  paintObsExpiry();
   paintObsRooms();
   paintObsPresets();
   const hasRtmps = Boolean(obsData?.rtmpsHost);
@@ -3599,6 +3854,11 @@ function paintObs() {
 
 async function loadObs() {
   obsData = await api("/api/obs");
+  const expAt = Number(obsData?.expAt) || 0;
+  if (!obsData?.hasKey || (expAt > 0 && Date.now() >= expAt)) {
+    obsKey = "";
+    obsPresets = [];
+  }
   if (!obsRoom || !(obsData.rooms || []).some((room) => room.id === obsRoom)) {
     obsRoom = (obsData.rooms || []).some((room) => room.id === currentRoomId)
       ? currentRoomId
@@ -3624,17 +3884,44 @@ function closeObs() {
 }
 
 obsGenerate?.addEventListener("click", async () => {
+  if (obsData?.hasKey && !confirm("Gerar nova chave substitui a atual e derruba a live que estiver usando ela. Continuar?")) return;
   try {
-    const data = await api("/api/obs/key", { method: "POST", body: "{}" });
+    const data = await api("/api/obs/key", {
+      method: "POST",
+      body: JSON.stringify(obsExpiryRequest()),
+    });
     obsKey = String(data.key || "");
     obsPresets = Array.isArray(data.presets) ? data.presets : [];
-    obsData = { ...(obsData || {}), hasKey: true, keyAt: Number(data.keyAt) || Date.now() };
+    obsData = {
+      ...(obsData || {}),
+      hasKey: true,
+      keyAt: Number(data.keyAt) || Date.now(),
+      expAt: Number(data.expAt) || 0,
+      canReveal: true,
+    };
     paintObs();
-    sayObs("Chave gerada. Copie agora; ela não será mostrada de novo.");
+    sayObs("Chave gerada. Use Visualizar para ver de novo depois.");
   } catch (error) {
     sayObs(error.message || "Não consegui gerar a chave.");
   }
 });
+
+obsReveal?.addEventListener("click", async () => {
+  try {
+    const data = await api("/api/obs/reveal", { method: "POST", body: "{}" });
+    obsKey = String(data.key || "");
+    obsPresets = Array.isArray(data.presets) ? data.presets : [];
+    obsData = { ...(obsData || {}), expAt: Number(data.expAt) || 0, canReveal: true };
+    paintObs();
+    sayObs("Chave atual mostrada.");
+  } catch (error) {
+    sayObs(error.message || "Não consegui mostrar a chave.");
+  }
+});
+
+obsExpiryPreset?.addEventListener("change", paintObsExpiry);
+obsExpiryAmount?.addEventListener("input", paintObsExpiry);
+obsExpiryUnit?.addEventListener("change", paintObsExpiry);
 
 obsRevoke?.addEventListener("click", async () => {
   if (!confirm("Revogar a chave do OBS? A transmissão atual será encerrada.")) return;
@@ -3701,6 +3988,92 @@ document.addEventListener("keydown", (event) => {
   event.stopPropagation();
   closeObs();
 }, true);
+
+const defaultsPop = document.querySelector("#defaults-pop");
+const defaultsMessage = document.querySelector("#defaults-message");
+const defaultsFields = [
+  ["#defaults-grid-names", "gridNames"],
+  ["#defaults-chimes", "chimes"],
+  ["#defaults-gifs", "gifs"],
+  ["#defaults-theater-auto", "theaterAuto"],
+  ["#defaults-viewer-counts", "viewerCounts"],
+];
+
+function sayDefaults(text) {
+  if (!defaultsMessage) return;
+  defaultsMessage.textContent = text || "";
+  defaultsMessage.classList.toggle("hidden", !text);
+}
+
+function fillDefaultsForm(data) {
+  for (const [selector, key] of defaultsFields) {
+    const input = document.querySelector(selector);
+    if (input) input.checked = data?.[key] !== false;
+  }
+}
+
+function readDefaultsForm() {
+  const out = {};
+  for (const [selector, key] of defaultsFields) {
+    const input = document.querySelector(selector);
+    out[key] = Boolean(input?.checked);
+  }
+  return out;
+}
+
+async function openDefaults() {
+  if (!viewerIsAdmin || !defaultsPop) return;
+  sayDefaults("");
+  defaultsPop.classList.remove("hidden");
+  try {
+    const data = await api("/api/admin/settings");
+    fillDefaultsForm(data);
+  } catch (error) {
+    fillDefaultsForm(siteDefaults);
+    sayDefaults(error.message || "Não consegui carregar os padrões.");
+  }
+}
+
+function closeDefaults() {
+  defaultsPop?.classList.add("hidden");
+  sayDefaults("");
+}
+
+async function saveDefaults(values, message) {
+  try {
+    const data = await api("/api/admin/settings", {
+      method: "POST",
+      body: JSON.stringify(values),
+    });
+    siteDefaults = { ...DEFAULT_SITE_SETTINGS };
+    for (const [, key] of defaultsFields) {
+      if (typeof data?.[key] === "boolean") siteDefaults[key] = data[key];
+    }
+    fillDefaultsForm(siteDefaults);
+    applySitePreferences();
+    sayDefaults(message || "Padrões salvos.");
+  } catch (error) {
+    sayDefaults(error.message || "Não consegui salvar os padrões.");
+  }
+}
+
+document.querySelector("#defaults-save")?.addEventListener("click", () => saveDefaults(readDefaultsForm()));
+document.querySelector("#defaults-reset")?.addEventListener("click", () => {
+  if (!confirm("Restaurar todos os padrões do site para ligado?")) return;
+  const allOn = { gridNames: true, chimes: true, gifs: true, theaterAuto: true, viewerCounts: true };
+  fillDefaultsForm(allOn);
+  saveDefaults(allOn, "Padrões restaurados: tudo ligado.");
+});
+document.querySelector("#defaults-close")?.addEventListener("click", closeDefaults);
+defaultsPop?.addEventListener("click", (event) => {
+  if (event.target === defaultsPop) closeDefaults();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !defaultsPop || defaultsPop.classList.contains("hidden")) return;
+  event.stopPropagation();
+  closeDefaults();
+}, true);
+document.querySelector("#m-set-defaults")?.addEventListener("click", openDefaults);
 
 // --- administração de salas ------------------------------------------------
 const roomsPop = document.querySelector("#rooms-pop");
@@ -3786,7 +4159,10 @@ function paintAdminRooms() {
     copy.textContent = "Copiar link";
     copy.title = new URL(room.url, location.origin).href;
     copy.addEventListener("click", async () => {
-      if (await copyText(new URL(room.url, location.origin).href)) sayRooms("Link copiado.");
+      const ok = await copyText(new URL(room.url, location.origin).href);
+      flashCopyButton(copy, ok, "Copiar link");
+      if (ok) sayRooms("Link copiado.");
+      else sayRooms("Não consegui copiar o link.");
     });
     const rename = document.createElement("button");
     rename.type = "button";
@@ -4026,4 +4402,5 @@ window.addEventListener("pagehide", () => {
   clearGuestHold();
 });
 
+void loadSiteSettings();
 void boot();
