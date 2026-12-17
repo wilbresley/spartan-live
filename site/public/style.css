@@ -1555,10 +1555,10 @@ body:not(.view-mobile) #video-container {
   inset: 0;
   z-index: 2;
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  align-items: end;
   gap: 16px;
   padding: 16px 16px clamp(48px, 14vh, 160px);
   color: var(--muted);
@@ -1568,6 +1568,9 @@ body:not(.view-mobile) #video-container {
 }
 
 .empty.is-text-only {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
   padding-bottom: 16px;
 }
@@ -1575,12 +1578,18 @@ body:not(.view-mobile) #video-container {
 .empty.is-text-only .empty-gif { display: none; }
 
 .empty-gif {
-  width: clamp(140px, 28vmin, 260px);
-  height: clamp(140px, 28vmin, 260px);
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   border-radius: 14px;
   box-shadow: var(--shadow);
   object-fit: contain;
-  flex: 0 0 auto;
+  align-self: end;
+  justify-self: center;
+  flex: none;
 }
 
 .empty-gif.is-broken { display: none; }
