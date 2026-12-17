@@ -220,6 +220,68 @@ function writeSettingsStore(store) {
   return clean;
 }
 
+async function handleAdminObs(req, res, pathname) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  const store = readUsersStore();
+  if (pathname === "/api/admin/obs" && req.method === "GET") {
+    let liveNames = new Set();
+    try {
+      liveNames = new Set((await listAllStreams()).map((stream) => stream.name));
+    } catch {
+      /* motor fora: mostra as chaves sem o indicador de live */
+    }
+    const now = Date.now();
+    const keys = store.users
+      .filter((user) => user.obs?.hash)
+      .map((user) => {
+        const expAt = Number(user.obs?.expAt) || 0;
+        return {
+          user: user.user,
+          role: user.role,
+          keyAt: Number(user.obs?.at) || 0,
+          expAt,
+          expired: expAt > 0 && now >= expAt,
+          permanent: expAt === 0,
+          live: liveNames.has(user.user),
+        };
+      })
+      .sort((a, b) => a.user.localeCompare(b.user, "pt-BR"));
+    sendJson(res, 200, { keys });
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, 405, { error: "metodo invalido" });
+    return;
+  }
+  const body = await readJson(req);
+  if (pathname === "/api/admin/obs/revoke") {
+    const name = normalizeUserName(body.user || "");
+    if (!name) {
+      sendJson(res, 400, { error: "Conta inválida." });
+      return;
+    }
+    const revoked = revokeUserObsKey(store, name);
+    if (revoked.error) {
+      sendJson(res, revoked.status || 400, { error: revoked.error });
+      return;
+    }
+    writeUsersStore(store);
+    await kickAccountLives(name);
+    sendJson(res, 200, { ok: true, user: name });
+    return;
+  }
+  if (pathname === "/api/admin/obs/revoke-all") {
+    const affected = store.users.filter((user) => user.obs?.hash).map((user) => user.user);
+    for (const name of affected) revokeUserObsKey(store, name);
+    if (affected.length) writeUsersStore(store);
+    for (const name of affected) await kickAccountLives(name);
+    sendJson(res, 200, { ok: true, revoked: affected.length });
+    return;
+  }
+  sendJson(res, 404, { error: "nao encontrado" });
+}
+
 async function handleAdminSettings(req, res) {
   const session = requireAdmin(req, res);
   if (!session) return;
@@ -533,7 +595,7 @@ function publisherContext(body, name = "") {
     const users = readUsersStore();
     const account = findUser(users, normalizeUserName(user));
     if (!account || !userCanPublish(users, account.user, password)) return null;
-    if (account.role !== ROLE_ADMIN && !userInRoom(account, room.id)) return null;
+    if (account.role === ROLE_ADMIN || !userInRoom(account, room.id)) return null;
     return { account, room, nick: normalizeUserName(user), fullPath: streamPath(room, name) };
   } catch {
     return null;
@@ -1685,7 +1747,7 @@ function verifyPublishToken(raw, now = Date.now()) {
   if (!user || userStamp(user) !== payload.pv) return null;
   const room = findActiveRoomById(readRoomsStore(), String(payload.rid));
   if (!room) return null;
-  if (user.role !== ROLE_ADMIN && !userInRoom(user, room.id)) return null;
+  if (user.role === ROLE_ADMIN || !userInRoom(user, room.id)) return null;
   return { user, room };
 }
 
@@ -1776,8 +1838,9 @@ async function handleMtxAuth(req, res, url) {
         const obsUser = ingestToken ? findUserByObsKey(readUsersStore(), ingestToken) : null;
         if (obsUser) {
           allowed = Boolean(
-            publishTargetOk(obsUser.user, parsed.nick)
-            && (obsUser.role === ROLE_ADMIN || userInRoom(obsUser, parsed.room.id)),
+            obsUser.role !== ROLE_ADMIN
+            && publishTargetOk(obsUser.user, parsed.nick)
+            && userInRoom(obsUser, parsed.room.id),
           );
           if (allowed) {
             publishedObs = { user: obsUser.user, expAt: Number(obsUser.obs?.expAt) || 0 };
@@ -1790,10 +1853,11 @@ async function handleMtxAuth(req, res, url) {
           const token = verifyPublishToken(password);
           if (token) {
             allowed = Boolean(
-              normalizeUserName(user) === token.user.user
+              token.user.role !== ROLE_ADMIN
+              && normalizeUserName(user) === token.user.user
               && token.room.id === parsed.room.id
               && publishTargetOk(user, parsed.nick)
-              && (token.user.role === ROLE_ADMIN || userInRoom(token.user, parsed.room.id)),
+              && userInRoom(token.user, parsed.room.id),
             );
             if (allowed) authUser = token.user.user;
           } else {
@@ -1801,8 +1865,9 @@ async function handleMtxAuth(req, res, url) {
             const account = findUser(users, normalizeUserName(user));
             allowed = Boolean(
               account
+              && account.role !== ROLE_ADMIN
               && publishTargetOk(user, parsed.nick)
-              && (account.role === ROLE_ADMIN || userInRoom(account, parsed.room.id))
+              && userInRoom(account, parsed.room.id)
               && userCanPublish(users, account.user, password),
             );
             if (allowed) authUser = account.user;
@@ -2278,6 +2343,11 @@ async function handle(req, res) {
 
   if (pathname === "/api/admin/settings") {
     await handleAdminSettings(req, res);
+    return;
+  }
+
+  if (pathname === "/api/admin/obs" || pathname === "/api/admin/obs/revoke" || pathname === "/api/admin/obs/revoke-all") {
+    await handleAdminObs(req, res, pathname);
     return;
   }
 

@@ -228,7 +228,7 @@
           <h2>Conta</h2>
           <button id="m-set-password-open" class="m-row" type="button"><span>Trocar senha</span><em>Abrir</em></button>
           <button id="m-set-download" class="m-row" type="button"><span>Baixar o programa</span><em>Download</em></button>
-          <button id="m-set-obs" class="m-row" type="button"><span>OBS Studio</span><em id="m-set-obs-val">Abrir</em></button>
+          <button id="m-set-obs" class="m-row" type="button"><span id="m-set-obs-label">OBS Studio</span><em id="m-set-obs-val">Abrir</em></button>
           <p id="m-set-download-note" class="m-set-note"></p>
           <button id="m-set-logout" class="m-row m-row-danger" type="button"><span>Sair</span><em></em></button>
         </section>
@@ -289,6 +289,17 @@
     </div>
   </div>
 
+  <div id="confirm-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="confirm-card">
+      <h2 id="confirm-title">Confirmar</h2>
+      <p id="confirm-message"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" type="button">Cancelar</button>
+        <button id="confirm-ok" type="button">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="download-ask" class="hidden" role="dialog" aria-modal="true" aria-labelledby="download-ask-title">
     <div class="password-card">
       <h2 id="download-ask-title">Baixar o programa</h2>
@@ -329,6 +340,7 @@
   <div id="obs-pop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="obs-title">
     <div class="users-card obs-card">
       <h2 id="obs-title">OBS Studio</h2>
+      <div id="obs-self">
       <p class="muted">Transmita com o OBS usando uma chave só desta conta. Ela não é a senha do site e pode ser revogada quando quiser.</p>
       <p id="obs-status" class="muted"></p>
       <label class="obs-field">
@@ -386,6 +398,17 @@
         <button id="obs-share-save" class="ghost" type="button">Salvar</button>
       </div>
       <button id="obs-stop" class="ghost hidden" type="button">Encerrar live</button>
+      </div>
+      <div id="obs-admin" class="hidden">
+        <p class="muted">O admin não transmite. Aqui você acompanha as chaves OBS das contas e pode revogar uma ou todas; a chave secreta nunca é mostrada.</p>
+        <p id="obs-admin-summary" class="muted"></p>
+        <ul id="obs-admin-list" class="obs-admin-list"></ul>
+        <p id="obs-admin-empty" class="users-empty hidden">Nenhuma chave OBS ativa.</p>
+        <div class="obs-admin-actions">
+          <button id="obs-admin-refresh" class="ghost" type="button">Atualizar</button>
+          <button id="obs-admin-revoke-all" class="danger hidden" type="button">Revogar todas</button>
+        </div>
+      </div>
       <p id="obs-message" class="users-message hidden" role="status"></p>
       <div class="users-actions">
         <button id="obs-close" type="button">Fechar</button>

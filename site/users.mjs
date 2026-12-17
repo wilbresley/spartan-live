@@ -147,6 +147,9 @@ export function setUserObsKey(store, name, options = {}) {
   }
   const user = findUser(store, name);
   if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  if (user.role === ROLE_ADMIN) {
+    return { store, error: "A conta admin não pode gerar nem publicar com chave OBS.", status: 409 };
+  }
   if (!looksLikeHash(user) || user.mustChange) {
     return { store, error: "Defina a senha da conta antes de gerar a chave do OBS.", status: 409 };
   }

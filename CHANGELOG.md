@@ -1,5 +1,24 @@
 # Changelog
 
+## 17/12/2026 — Admin sem transmissão, Chaves OBS, modal de confirmação e títulos
+
+### Admin e OBS
+
+- A conta admin (`spartan`) não publica nem por OBS nem pelo `.exe`; segue logando,
+  assistindo e administrando. Chaves OBS antigas do admin deixam de autenticar e a API
+  recusa gerar nova.
+- O menu OBS do admin vira **Chaves OBS**: lista contas com chave, status, datas e live
+  ativa; **Revogar** individual e **Revogar todas**; atualização periódica enquanto aberto.
+  A chave secreta dos outros nunca é exibida.
+
+### Interface
+
+- Todos os `window.confirm` nativos do site foram substituídos pelo modal
+  `#confirm-pop`, com Cancelar/Confirmar, variante de perigo, Esc/fundo e foco devolvido.
+- Os títulos das categorias em Ajustes ficaram centralizados em maiúsculas entre linhas
+  vermelhas.
+- Testes: **131 do site** e **66 do programa**.
+
 ## 17/12/2026 — Guia do OBS, sessões persistentes, “Você” e grid arrastável
 
 ### OBS

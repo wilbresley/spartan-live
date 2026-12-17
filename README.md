@@ -25,7 +25,8 @@ Quem assiste só precisa de um navegador.
 - **Sem recodificação:** o servidor só recebe, autentica e distribui o HLS.
 - **Salas por URL:** sala principal em `/` e salas extras como `/rpg`.
 - **Contas e convidados:** admin, usuários com senha, convites temporários de 3/6/12/24h
-  ou permanentes, e link de primeiro acesso de 24h.
+  ou permanentes, e link de primeiro acesso de 24h. O admin administra contas, salas e
+  chaves OBS, mas não transmite.
 - **Windows + OBS:** captura de tela/janela/áudio pelo `.exe` ou publique pelo OBS com
   uma chave própria por conta, com validade, botão **Visualizar** e guia de configuração
   dentro do site.

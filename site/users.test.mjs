@@ -12,6 +12,7 @@ import {
   deleteUser,
   emptyStore,
   findFirstAccess,
+  findUser,
   findUserByObsKey,
   firstAccessPath,
   hashObsKey,
@@ -236,21 +237,35 @@ test("a marca do usuário muda quando ele troca a senha", () => {
   assert.equal(userStamp(null), "");
 });
 
+function withPublisher(store) {
+  createUser(store, "ana", { now: 1_000 });
+  setUserPassword(store, "ana", "senha-da-ana", 2_000);
+  return findUser(store, "ana");
+}
+
+test("admin não pode gerar chave OBS", () => {
+  const store = storeWithAdmin();
+  const made = setUserObsKey(store, "spartan", { now: Date.now(), secret: "segredo-de-teste" });
+  assert.equal(made.status, 409);
+  assert.match(made.error, /admin/i);
+});
+
 test("chave OBS é sorteada, guardada em hash e criptografada, e revogável", () => {
   const store = storeWithAdmin();
+  const ana = withPublisher(store);
   const now = Date.now();
   const secret = "segredo-de-teste";
-  const made = setUserObsKey(store, "spartan", { now, secret });
+  const made = setUserObsKey(store, "ana", { now, secret });
   assert.equal(made.error, undefined);
   assert.match(made.key, /^[\w-]{40,}$/);
-  assert.equal(made.user.obs.hash, hashObsKey(made.key));
-  assert.notEqual(made.user.obs.hash, made.key);
-  assert.notEqual(made.user.obs.cipher, made.key);
-  assert.equal(findUserByObsKey(store, made.key, now + 1_000)?.user, "spartan");
+  assert.equal(ana.obs.hash, hashObsKey(made.key));
+  assert.notEqual(ana.obs.hash, made.key);
+  assert.notEqual(ana.obs.cipher, made.key);
+  assert.equal(findUserByObsKey(store, made.key, now + 1_000)?.user, "ana");
   assert.equal(findUserByObsKey(store, "chave-errada"), null);
-  assert.equal(revealUserObsKey(store, "spartan", { now, secret }).key, made.key);
+  assert.equal(revealUserObsKey(store, "ana", { now, secret }).key, made.key);
 
-  const pub = publicUser(made.user);
+  const pub = publicUser(ana);
   assert.equal(pub.hasObsKey, true);
   assert.equal(pub.obsKeyAt, now);
   assert.equal(pub.obsCanReveal, true);
@@ -258,9 +273,9 @@ test("chave OBS é sorteada, guardada em hash e criptografada, e revogável", ()
   assert.equal(pub.obs?.hash, undefined);
   assert.equal(pub.obs?.cipher, undefined);
 
-  revokeUserObsKey(store, "spartan");
+  revokeUserObsKey(store, "ana");
   assert.equal(findUserByObsKey(store, made.key), null);
-  assert.equal(publicUser(made.user).hasObsKey, false);
+  assert.equal(publicUser(ana).hasObsKey, false);
 });
 
 test("chave OBS exige senha, expira e o reset de senha revoga a chave", () => {
@@ -283,25 +298,28 @@ test("chave OBS exige senha, expira e o reset de senha revoga a chave", () => {
 
 test("chave OBS antiga sem cipher continua autenticando mas não é visualizável", () => {
   const store = storeWithAdmin();
+  const ana = withPublisher(store);
   const now = Date.now();
-  const made = setUserObsKey(store, "spartan", { now, secret: "segredo-de-teste" });
-  delete store.users[0].obs.cipher;
-  delete store.users[0].obs.expAt;
-  assert.equal(findUserByObsKey(store, made.key, now + 1_000)?.user, "spartan");
-  assert.equal(revealUserObsKey(store, "spartan", { now, secret: "segredo-de-teste" }).status, 409);
+  const made = setUserObsKey(store, "ana", { now, secret: "segredo-de-teste" });
+  delete ana.obs.cipher;
+  delete ana.obs.expAt;
+  assert.equal(findUserByObsKey(store, made.key, now + 1_000)?.user, "ana");
+  assert.equal(revealUserObsKey(store, "ana", { now, secret: "segredo-de-teste" }).status, 409);
 });
 
 test("normalizeStore preserva a chave OBS válida e ignora hash inválido", () => {
   const store = storeWithAdmin();
+  const ana = withPublisher(store);
   const now = Date.now();
-  const made = setUserObsKey(store, "spartan", { now, secret: "segredo-de-teste" });
+  const made = setUserObsKey(store, "ana", { now, secret: "segredo-de-teste" });
   const normalized = normalizeStore(JSON.parse(JSON.stringify(store)));
-  assert.equal(normalized.users[0].obs.hash, hashObsKey(made.key));
-  assert.equal(normalized.users[0].obs.expAt, now + 7 * 24 * 60 * 60 * 1000);
-  assert.ok(normalized.users[0].obs.cipher);
+  const normalizedAna = normalized.users.find((row) => row.user === "ana");
+  assert.equal(normalizedAna.obs.hash, hashObsKey(made.key));
+  assert.equal(normalizedAna.obs.expAt, now + 7 * 24 * 60 * 60 * 1000);
+  assert.ok(normalizedAna.obs.cipher);
 
-  store.users[0].obs.hash = "curto";
+  ana.obs.hash = "curto";
   const ignored = normalizeStore(JSON.parse(JSON.stringify(store)));
-  assert.equal(ignored.users[0].obs, undefined);
+  assert.equal(ignored.users.find((row) => row.user === "ana").obs, undefined);
 });
 

@@ -303,6 +303,13 @@ com senha gera a própria chave em **Ajustes → Conta → OBS Studio**. O admin
 entregar chave: ele controla quem publica ao criar a conta e liberar a sala. Redefinir a
 senha de uma conta revoga a chave OBS dela.
 
+O admin **não transmite** por OBS nem pelo `.exe`; a conta `spartan` é só de
+administração e observação. No menu OBS dele aparece **Chaves OBS**, com a lista de
+contas que têm chave, status (ativa, expirada ou permanente), datas e live ativa, além de
+**Revogar** individual e **Revogar todas**. A lista atualiza enquanto o diálogo está
+aberto e após cada ação; a chave secreta de outro usuário nunca é mostrada, só metadados.
+Qualquer chave OBS antiga do admin deixa de autenticar e a API recusa gerar nova.
+
 No **Linux** e no **macOS** não existe `SpartanLive.exe`; o caminho para transmitir é o
 OBS Studio (instalado pela loja da distribuição, Flatpak ou site oficial). Ele captura
 tela, janela e áudio pelo sistema — PipeWire/X11 no Linux — e publica no mesmo endereço
@@ -407,6 +414,8 @@ apaga só essas escolhas locais e volta a seguir o servidor; não apaga conta, v
 amigo, modo PC/celular, apelido, lista fixada nem índice dos GIFs. O admin ainda tem
 **Restaurar de fábrica** para voltar os cinco padrões para “ligado”.
 
+Os títulos das categorias em Ajustes (Lives, Convites, Salas, Preferências, Pessoas e Conta) ficam centralizados em maiúsculas entre linhas vermelhas. As confirmações de ações destrutivas usam um modal do próprio site, com Cancelar/Confirmar, Esc e clique no fundo cancelando; não há mais `window.confirm` do navegador.
+
 Os GIFs da tela vazia têm caixa de tamanho fixo e o texto fica ancorado abaixo; quando os
 GIFs são desligados, eles somem e o texto fica centralizado no espaço. Os ícones de
 espectadores no grid são clicáveis para conta com senha e abrem a lista já naquela live,
@@ -460,6 +469,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **129 testes do site** e **66 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **131 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

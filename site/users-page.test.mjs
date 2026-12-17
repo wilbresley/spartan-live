@@ -47,7 +47,7 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
   try {
     const page = await get(server, "/");
     assert.equal(page.status, 200);
-    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users", "obs-pop", "obs-room", "obs-presets", "obs-reveal", "obs-expiry-preset", "obs-guide", "m-set-obs", "defaults-pop", "m-set-defaults", "m-set-gifs", "m-set-theater-auto", "m-set-viewer-counts", "m-set-restore-prefs"]) {
+    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users", "obs-pop", "obs-room", "obs-presets", "obs-reveal", "obs-expiry-preset", "obs-guide", "obs-admin", "obs-admin-list", "m-set-obs", "defaults-pop", "m-set-defaults", "m-set-gifs", "m-set-theater-auto", "m-set-viewer-counts", "m-set-restore-prefs", "confirm-pop", "confirm-ok", "confirm-cancel"]) {
       assert.match(page.body, new RegExp(`id="${id}"`), `#${id} precisa existir na index.html`);
     }
     assert.match(page.body, /github\.com\/wilbresley\/spartan-live\/blob\/main\/docs\/tecnico\.md#obs-studio/);
@@ -71,6 +71,10 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
     assert.match(app.body, /beginGridDrag/);
     assert.match(app.body, /Você \(transmitindo\)/);
     assert.match(app.body, /Só você está ao vivo/);
+    assert.match(app.body, /askConfirm/);
+    assert.match(app.body, /openAdminObs/);
+    assert.match(app.body, /\/api\/admin\/obs\/revoke-all/);
+    assert.equal(/(?<![A-Za-z])confirm\(/.test(app.body), false, "sem window.confirm nativo");
     const gridOrder = await get(server, "/grid-order.mjs");
     assert.equal(gridOrder.status, 200);
     assert.match(gridOrder.type, /javascript/);

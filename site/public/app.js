@@ -352,6 +352,8 @@ function paintMobileSettings() {
   const guestView = document.body.dataset.guest === "1";
   document.querySelector("#m-set-invites")?.classList.toggle("hidden", guestView);
   document.querySelector("#m-set-account")?.classList.toggle("m-guest", guestView);
+  const obsLabel = document.querySelector("#m-set-obs-label");
+  if (obsLabel) obsLabel.textContent = viewerIsAdmin ? "Chaves OBS" : "OBS Studio";
   const guestLine = document.querySelector("#m-set-guest");
   if (guestLine) {
     const status = guestViewerStatus && !guestViewerStatus.classList.contains("hidden") ? guestViewerStatus.textContent : "";
@@ -1255,6 +1257,8 @@ function showGuestGone(reason) {
 
 function paintAdminTools() {
   document.querySelector("#m-set-people")?.classList.toggle("hidden", !viewerIsAdmin);
+  const obsLabel = document.querySelector("#m-set-obs-label");
+  if (obsLabel) obsLabel.textContent = viewerIsAdmin ? "Chaves OBS" : "OBS Studio";
 }
 
 // Nome no topo, à esquerda da engrenagem: a conta quando é conta, o crachá do
@@ -3862,6 +3866,67 @@ document.addEventListener("keydown", (event) => {
 
 // --- OBS Studio ------------------------------------------------------------
 const obsPop = document.querySelector("#obs-pop");
+const obsTitle = document.querySelector("#obs-title");
+const obsSelf = document.querySelector("#obs-self");
+const obsAdmin = document.querySelector("#obs-admin");
+const obsAdminSummary = document.querySelector("#obs-admin-summary");
+const obsAdminList = document.querySelector("#obs-admin-list");
+const obsAdminEmpty = document.querySelector("#obs-admin-empty");
+const obsAdminRefresh = document.querySelector("#obs-admin-refresh");
+const obsAdminRevokeAll = document.querySelector("#obs-admin-revoke-all");
+let obsAdminTimer = 0;
+let obsAdminLoading = false;
+let obsAdminCache = [];
+const confirmPop = document.querySelector("#confirm-pop");
+const confirmTitle = document.querySelector("#confirm-title");
+const confirmMessage = document.querySelector("#confirm-message");
+const confirmOk = document.querySelector("#confirm-ok");
+const confirmCancel = document.querySelector("#confirm-cancel");
+let confirmResolver = null;
+let confirmReturnFocus = null;
+
+function finishConfirm(result) {
+  if (!confirmResolver) return;
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  confirmPop?.classList.add("hidden");
+  try { confirmReturnFocus?.focus?.(); } catch { /* foco saiu da página */ }
+  confirmReturnFocus = null;
+  resolve(Boolean(result));
+}
+
+function askConfirm({
+  title = "Confirmar",
+  message = "",
+  confirmLabel = "Confirmar",
+  cancelLabel = "Cancelar",
+  danger = false,
+} = {}) {
+  if (!confirmPop || !confirmOk || !confirmCancel) return Promise.resolve(false);
+  if (confirmResolver) finishConfirm(false);
+  confirmReturnFocus = document.activeElement;
+  if (confirmTitle) confirmTitle.textContent = title;
+  if (confirmMessage) confirmMessage.textContent = message;
+  confirmOk.textContent = confirmLabel;
+  confirmCancel.textContent = cancelLabel;
+  confirmOk.classList.toggle("is-danger", Boolean(danger));
+  confirmPop.classList.remove("hidden");
+  (danger ? confirmCancel : confirmOk).focus();
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
+confirmCancel?.addEventListener("click", () => finishConfirm(false));
+confirmOk?.addEventListener("click", () => finishConfirm(true));
+confirmPop?.addEventListener("click", (event) => {
+  if (event.target === confirmPop) finishConfirm(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !confirmPop || confirmPop.classList.contains("hidden")) return;
+  event.stopPropagation();
+  finishConfirm(false);
+}, true);
 const obsStatus = document.querySelector("#obs-status");
 const obsRoomSelect = document.querySelector("#obs-room");
 const obsPresetsBox = document.querySelector("#obs-presets");
@@ -4100,9 +4165,132 @@ async function loadObs() {
   paintObs();
 }
 
+function stopObsAdminTimer() {
+  if (obsAdminTimer) {
+    window.clearInterval(obsAdminTimer);
+    obsAdminTimer = 0;
+  }
+}
+
+function obsAdminDate(ms) {
+  return ms ? new Date(ms).toLocaleString("pt-BR") : "";
+}
+
+function paintAdminObs() {
+  if (!obsAdminList) return;
+  obsAdminList.replaceChildren();
+  const rows = obsAdminCache;
+  const liveCount = rows.filter((row) => row.live).length;
+  if (obsAdminSummary) {
+    obsAdminSummary.textContent = rows.length
+      ? `${rows.length} chave(s) OBS · ${liveCount} ao vivo agora`
+      : "";
+  }
+  obsAdminEmpty?.classList.toggle("hidden", rows.length > 0);
+  obsAdminRevokeAll?.classList.toggle("hidden", rows.length === 0);
+  for (const row of rows) {
+    const li = document.createElement("li");
+    li.className = "obs-admin-row";
+    const meta = document.createElement("div");
+    meta.className = "obs-admin-meta";
+    const name = document.createElement("span");
+    name.className = "obs-admin-name";
+    name.textContent = row.role === "admin" ? `${row.user} (admin)` : row.user;
+    const detail = document.createElement("span");
+    detail.className = "obs-admin-detail";
+    const parts = [`Criada em ${obsAdminDate(row.keyAt) || "—"}`];
+    if (row.permanent) parts.push("Permanente");
+    else parts.push(row.expired ? `Expirada em ${obsAdminDate(row.expAt)}` : `Expira em ${obsAdminDate(row.expAt)}`);
+    if (row.live) parts.unshift("Ao vivo agora");
+    detail.textContent = parts.join(" · ");
+    meta.append(name, detail);
+
+    const status = document.createElement("span");
+    status.className = "obs-admin-status";
+    if (row.live) {
+      status.textContent = "Ao vivo";
+      status.classList.add("is-live");
+    } else if (row.expired) {
+      status.textContent = "Expirada";
+      status.classList.add("is-expired");
+    } else if (row.permanent) {
+      status.textContent = "Permanente";
+      status.classList.add("is-ok");
+    } else {
+      status.textContent = "Ativa";
+      status.classList.add("is-ok");
+    }
+
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.className = "danger";
+    revoke.textContent = "Revogar";
+    revoke.setAttribute("aria-label", `Revogar chave OBS de ${row.user}`);
+    revoke.addEventListener("click", async () => {
+      if (!(await askConfirm({
+        title: `Revogar a chave de ${row.user}?`,
+        message: "A chave OBS dessa conta será apagada e a live atual será encerrada.",
+        confirmLabel: "Revogar chave",
+        danger: true,
+      }))) return;
+      try {
+        await api("/api/admin/obs/revoke", {
+          method: "POST",
+          body: JSON.stringify({ user: row.user }),
+        });
+        await loadAdminObs(true);
+        sayObs(`Chave de ${row.user} revogada.`);
+      } catch (error) {
+        sayObs(error.message || "Não consegui revogar a chave.");
+      }
+    });
+    li.append(meta, status, revoke);
+    obsAdminList.append(li);
+  }
+}
+
+async function loadAdminObs(quiet = false) {
+  if (obsAdminLoading) return;
+  obsAdminLoading = true;
+  try {
+    const data = await api("/api/admin/obs");
+    obsAdminCache = Array.isArray(data.keys) ? data.keys : [];
+    paintAdminObs();
+    if (!quiet) sayObs("");
+  } catch (error) {
+    if (!quiet) sayObs(error.message || "Não consegui carregar as chaves OBS.");
+  } finally {
+    obsAdminLoading = false;
+  }
+}
+
+async function openAdminObs() {
+  obsData = null;
+  obsKey = "";
+  obsPresets = [];
+  if (obsTitle) obsTitle.textContent = "Chaves OBS";
+  obsSelf?.classList.add("hidden");
+  obsAdmin?.classList.remove("hidden");
+  obsPop?.classList.remove("hidden");
+  sayObs("");
+  await loadAdminObs();
+  stopObsAdminTimer();
+  obsAdminTimer = window.setInterval(() => {
+    if (viewerIsAdmin && obsPop && !obsPop.classList.contains("hidden")) void loadAdminObs(true);
+  }, 4000);
+}
+
 async function openObs() {
   if (viewerRole === "guest" || !obsPop) return;
   sayObs("");
+  if (viewerIsAdmin) {
+    await openAdminObs();
+    return;
+  }
+  stopObsAdminTimer();
+  if (obsTitle) obsTitle.textContent = "OBS Studio";
+  obsSelf?.classList.remove("hidden");
+  obsAdmin?.classList.add("hidden");
   obsPop.classList.remove("hidden");
   try {
     await loadObs();
@@ -4112,12 +4300,36 @@ async function openObs() {
 }
 
 function closeObs() {
+  stopObsAdminTimer();
   obsPop?.classList.add("hidden");
   sayObs("");
 }
 
+obsAdminRefresh?.addEventListener("click", () => { void loadAdminObs(); });
+obsAdminRevokeAll?.addEventListener("click", async () => {
+  if (!obsAdminCache.length) return;
+  if (!(await askConfirm({
+    title: "Revogar todas as chaves OBS?",
+    message: `As ${obsAdminCache.length} chave(s) OBS serão apagadas e as lives OBS atuais serão encerradas. Essa ação não pode ser desfeita.`,
+    confirmLabel: "Revogar todas",
+    danger: true,
+  }))) return;
+  try {
+    const data = await api("/api/admin/obs/revoke-all", { method: "POST", body: "{}" });
+    await loadAdminObs(true);
+    sayObs(`${Number(data.revoked) || 0} chave(s) revogada(s).`);
+  } catch (error) {
+    sayObs(error.message || "Não consegui revogar as chaves.");
+  }
+});
+
 obsGenerate?.addEventListener("click", async () => {
-  if (obsData?.hasKey && !confirm("Gerar nova chave substitui a atual e derruba a live que estiver usando ela. Continuar?")) return;
+  if (obsData?.hasKey && !(await askConfirm({
+    title: "Gerar nova chave?",
+    message: "Gerar nova chave substitui a atual e derruba a live que estiver usando ela.",
+    confirmLabel: "Gerar nova chave",
+    danger: true,
+  }))) return;
   try {
     const data = await api("/api/obs/key", {
       method: "POST",
@@ -4157,7 +4369,12 @@ obsExpiryAmount?.addEventListener("input", paintObsExpiry);
 obsExpiryUnit?.addEventListener("change", paintObsExpiry);
 
 obsRevoke?.addEventListener("click", async () => {
-  if (!confirm("Revogar a chave do OBS? A transmissão atual será encerrada.")) return;
+  if (!(await askConfirm({
+    title: "Revogar a chave do OBS?",
+    message: "A transmissão atual será encerrada. Para transmitir de novo, será preciso gerar outra chave.",
+    confirmLabel: "Revogar chave",
+    danger: true,
+  }))) return;
   try {
     await api("/api/obs/revoke", { method: "POST", body: "{}" });
     obsKey = "";
@@ -4198,7 +4415,12 @@ obsShareSave?.addEventListener("click", async () => {
 });
 
 obsStop?.addEventListener("click", async () => {
-  if (!obsRoom || !confirm("Encerrar a live desta conta nesta sala?")) return;
+  if (!obsRoom || !(await askConfirm({
+    title: "Encerrar a live?",
+    message: "A live desta conta nesta sala será encerrada agora.",
+    confirmLabel: "Encerrar live",
+    danger: true,
+  }))) return;
   try {
     await api("/api/obs/stop", { method: "POST", body: JSON.stringify({ room: obsRoom }) });
     const room = obsCurrentRoom();
@@ -4291,8 +4513,13 @@ async function saveDefaults(values, message) {
 }
 
 document.querySelector("#defaults-save")?.addEventListener("click", () => saveDefaults(readDefaultsForm()));
-document.querySelector("#defaults-reset")?.addEventListener("click", () => {
-  if (!confirm("Restaurar todos os padrões do site para ligado?")) return;
+document.querySelector("#defaults-reset")?.addEventListener("click", async () => {
+  if (!(await askConfirm({
+    title: "Restaurar padrões?",
+    message: "Todos os padrões do site voltam para ligado. Quem já personalizou no navegador mantém a própria escolha.",
+    confirmLabel: "Restaurar",
+    danger: true,
+  }))) return;
   const allOn = { gridNames: true, chimes: true, gifs: true, theaterAuto: true, viewerCounts: true };
   fillDefaultsForm(allOn);
   saveDefaults(allOn, "Padrões restaurados: tudo ligado.");
@@ -4424,7 +4651,12 @@ function paintAdminRooms() {
       archive.title = "A sala principal não pode ser arquivada";
     } else {
       archive.addEventListener("click", async () => {
-        if (!room.archivedAt && !confirm(`Arquivar a sala ${room.name}? As lives dela caem e os convites são revogados.`)) return;
+        if (!room.archivedAt && !(await askConfirm({
+          title: "Arquivar a sala?",
+          message: `Arquivar a sala ${room.name}? As lives dela caem e os convites são revogados.`,
+          confirmLabel: "Arquivar sala",
+          danger: true,
+        }))) return;
         try {
           await api(room.archivedAt ? "/api/admin/rooms/restore" : "/api/admin/rooms/archive", {
             method: "POST",

@@ -350,6 +350,69 @@ test("validade personalizada, permanente e rotação invalidam a anterior", asyn
   }
 });
 
+test("admin lista e revoga chaves sem ver o segredo e não publica", async () => {
+  const server = await listen();
+  try {
+    const ana = await login(server, "ana", "senha-da-ana");
+    const beto = await login(server, "beto", "senha-do-beto");
+    const anaKey = await ask(server, { method: "POST", target: "/api/obs/key", cookie: ana.cookie, body: "{}" });
+    const betoKey = await ask(server, { method: "POST", target: "/api/obs/key", cookie: beto.cookie, body: "{}" });
+    assert.equal(anaKey.status, 200);
+    assert.equal(betoKey.status, 200);
+
+    const admin = await login(server, "spartan", "senha-do-admin");
+    const ownKey = await ask(server, { method: "POST", target: "/api/obs/key", cookie: admin.cookie, body: "{}" });
+    assert.equal(ownKey.status, 409, "admin não gera chave OBS");
+
+    const adminToken = await ask(server, {
+      method: "POST",
+      target: "/api/publisher/publish-token",
+      body: JSON.stringify({ user: "spartan", password: "senha-do-admin", room: "principal" }),
+    });
+    assert.equal(adminToken.status, 401, "admin não pega token de publicação");
+    const adminPublish = await mtxAuth(server, {
+      action: "publish",
+      path: "spartan",
+      user: "spartan",
+      password: "senha-do-admin",
+      protocol: "rtmp",
+    });
+    assert.equal(adminPublish.status, 401, "admin não publica por senha");
+
+    const list = await ask(server, { target: "/api/admin/obs", cookie: admin.cookie });
+    assert.equal(list.status, 200);
+    const row = list.json.keys.find((item) => item.user === "ana");
+    assert.ok(row);
+    assert.equal(row.hasOwnProperty("hash"), false);
+    assert.equal(row.hasOwnProperty("cipher"), false);
+    assert.equal(list.raw.includes(anaKey.json.key), false, "a lista admin não mostra a chave");
+    assert.equal(list.raw.includes(betoKey.json.key), false);
+
+    const denied = await ask(server, { target: "/api/admin/obs", cookie: ana.cookie });
+    assert.equal(denied.status, 403);
+
+    const one = await ask(server, {
+      method: "POST", target: "/api/admin/obs/revoke", cookie: admin.cookie,
+      body: JSON.stringify({ user: "ana" }),
+    });
+    assert.equal(one.status, 200);
+    const anaAfter = await mtxAuth(server, { action: "publish", path: "ana", protocol: "rtmp", token: anaKey.json.key });
+    assert.equal(anaAfter.status, 401, "revogar pelo admin derruba a chave");
+    const betoStill = await mtxAuth(server, { action: "publish", path: "beto", protocol: "rtmp", token: betoKey.json.key });
+    assert.equal(betoStill.status, 200, "as outras chaves continuam");
+
+    const all = await ask(server, { method: "POST", target: "/api/admin/obs/revoke-all", cookie: admin.cookie, body: "{}" });
+    assert.equal(all.status, 200);
+    assert.ok(all.json.revoked >= 1);
+    const betoAfter = await mtxAuth(server, { action: "publish", path: "beto", protocol: "rtmp", token: betoKey.json.key });
+    assert.equal(betoAfter.status, 401, "revogar todas derruba as restantes");
+    const empty = await ask(server, { target: "/api/admin/obs", cookie: admin.cookie });
+    assert.equal(empty.json.keys.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
 test("share e stop exigem sessão de conta e usam a sala escolhida", async () => {
   const server = await listen();
   try {
