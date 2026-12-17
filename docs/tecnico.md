@@ -416,8 +416,10 @@ amigo, modo PC/celular, apelido, lista fixada nem índice dos GIFs. O admin aind
 
 Os títulos das categorias em Ajustes (Lives, Convites, Salas, Preferências, Pessoas e Conta) ficam centralizados em maiúsculas entre linhas vermelhas. As confirmações de ações destrutivas usam um modal do próprio site, com Cancelar/Confirmar, Esc e clique no fundo cancelando; não há mais `window.confirm` do navegador.
 
-Os GIFs da tela vazia têm caixa de tamanho fixo e o texto fica ancorado abaixo; quando os
-GIFs são desligados, eles somem e o texto fica centralizado no espaço. Os ícones de
+Os GIFs da tela vazia usam o tamanho natural do arquivo, limitado ao espaço disponível
+acima do texto: só reduzem proporcionalmente quando são maiores que o grid, sem empurrar
+o texto nem criar rolagem. O texto fica ancorado abaixo; quando os GIFs são desligados,
+eles somem e o texto fica centralizado no espaço. Os ícones de
 espectadores no grid são clicáveis para conta com senha e abrem a lista já naquela live,
 sem acionar o player; convidado não acessa a lista. Todos os botões de copiar mostram
 “Copiado!” por alguns segundos, ou “Não copiou” quando a área de transferência falha.

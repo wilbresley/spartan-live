@@ -17,6 +17,10 @@
   `#confirm-pop`, com Cancelar/Confirmar, variante de perigo, Esc/fundo e foco devolvido.
 - Os títulos das categorias em Ajustes ficaram centralizados em maiúsculas entre linhas
   vermelhas.
+- Diálogo OBS com espaçamento restaurado entre campos, botões e blocos (`#obs-self` e
+  `#obs-admin` como colunas flex).
+- GIFs da tela vazia voltaram ao tamanho natural, limitados ao espaço do grid, sem
+  empurrar o texto nem criar rolagem; continuam centralizando o texto quando desligados.
 - Testes: **131 do site** e **66 do programa**.
 
 ## 17/12/2026 — Guia do OBS, sessões persistentes, “Você” e grid arrastável
