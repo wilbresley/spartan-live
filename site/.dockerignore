@@ -4,5 +4,6 @@
 !users.mjs
 !admin-cli.mjs
 !rooms.mjs
+!settings.mjs
 !public
 !public/**
