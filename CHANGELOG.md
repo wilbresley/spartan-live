@@ -1,5 +1,16 @@
 # Changelog
 
+## 17/12/2026 — README vitrine e manual técnico separado
+
+- O `README.md` da raiz virou uma apresentação curta do projeto, com recursos, fluxo,
+  tabela de transmissão, começo rápido e links para a documentação.
+- O manual técnico completo foi movido para `docs/tecnico.md`, com sumário e link de
+  volta para a vitrine.
+- Documentado que o servidor é Linux, que o `SpartanLive.exe` é exclusivo do Windows e
+  que Linux/macOS podem transmitir pelo OBS Studio com a mesma chave.
+- O `AGENTS.md` do NixOS passou a apontar para `docs/tecnico.md` como documentação
+  técnica detalhada.
+
 ## 17/12/2026 — Chave OBS visualizável, padrões do admin, UX e instância única
 
 ### OBS Studio
