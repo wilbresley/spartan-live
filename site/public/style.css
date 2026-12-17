@@ -945,6 +945,18 @@ button.copy-fail {
   overflow: auto;
 }
 
+#obs-self,
+#obs-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#obs-self.hidden,
+#obs-admin.hidden {
+  display: none;
+}
+
 .obs-field {
   display: flex;
   flex-direction: column;
