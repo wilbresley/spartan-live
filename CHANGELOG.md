@@ -1,5 +1,27 @@
 # Changelog
 
+## 17/12/2026 — Guia do OBS, sessões persistentes, “Você” e grid arrastável
+
+### OBS
+
+- Diálogo **Ajustes → Conta → OBS Studio** ganhou um guia recolhível “Como configurar o
+  OBS” com passo a passo, recomendações e link discreto para `docs/tecnico.md`.
+- Sessões OBS ativas com expiração ficam em `obs-sessions.json` no volume, sem chave ou
+  token, com limite de 512 entradas/64 KiB, gravação atômica `600` e remoção ao encerrar,
+  revogar ou expirar. A expiração continua valendo após restart do site; arquivo
+  corrompido é ignorado e vira um único `.corrupt`.
+
+### Página e grid
+
+- A própria live aparece como **“Você”** no card e no topo das listas; na audiência, a
+  conta assistindo à própria live aparece como **“Você (transmitindo)”**.
+- **Reproduzir todas** exclui a própria live; se ela estiver no grid manualmente, não é
+  removida nem pausada. Se só houver a própria live, mostra aviso.
+- Cada card ganhou botão **Mover** (⋮⋮) para arrastar e reordenar o grid, sem clonar nem
+  mover o `<video>` no DOM: usa `order` CSS e animação FLIP curta nos vizinhos. A ordem
+  fica no `localStorage` por sala; em foco único/tela cheia o botão some.
+- Testes: **129 do site** (inclui `obs-sessions`, `grid-order` e `you` na audiência).
+
 ## 17/12/2026 — README vitrine e manual técnico separado
 
 - O `README.md` da raiz virou uma apresentação curta do projeto, com recursos, fluxo,

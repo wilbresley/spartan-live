@@ -47,9 +47,10 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
   try {
     const page = await get(server, "/");
     assert.equal(page.status, 200);
-    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users", "obs-pop", "obs-room", "obs-presets", "obs-reveal", "obs-expiry-preset", "m-set-obs", "defaults-pop", "m-set-defaults", "m-set-gifs", "m-set-theater-auto", "m-set-viewer-counts", "m-set-restore-prefs"]) {
+    for (const id of ["users-pop", "users-list", "users-create", "users-name", "users-link-url", "m-set-people", "m-set-users", "obs-pop", "obs-room", "obs-presets", "obs-reveal", "obs-expiry-preset", "obs-guide", "m-set-obs", "defaults-pop", "m-set-defaults", "m-set-gifs", "m-set-theater-auto", "m-set-viewer-counts", "m-set-restore-prefs"]) {
       assert.match(page.body, new RegExp(`id="${id}"`), `#${id} precisa existir na index.html`);
     }
+    assert.match(page.body, /github\.com\/wilbresley\/spartan-live\/blob\/main\/docs\/tecnico\.md#obs-studio/);
 
     const module = await get(server, "/users-ui.mjs");
     assert.equal(module.status, 200, "sem o módulo o app.js não carrega no navegador");
@@ -66,6 +67,13 @@ test("a página do site entrega o diálogo de contas e o módulo users-ui.mjs", 
     assert.match(app.body, /openDefaults/);
     assert.match(app.body, /flashCopyButton/);
     assert.match(app.body, /loadSiteSettings/);
+    assert.match(app.body, /grid-order\.mjs/);
+    assert.match(app.body, /beginGridDrag/);
+    assert.match(app.body, /Você \(transmitindo\)/);
+    assert.match(app.body, /Só você está ao vivo/);
+    const gridOrder = await get(server, "/grid-order.mjs");
+    assert.equal(gridOrder.status, 200);
+    assert.match(gridOrder.type, /javascript/);
   } finally {
     server.close();
   }

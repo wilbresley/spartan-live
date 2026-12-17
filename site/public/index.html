@@ -362,6 +362,17 @@
         <span id="obs-expiry-preview" class="muted"></span>
       </div>
       <div id="obs-presets" class="obs-presets"></div>
+      <details id="obs-guide" class="obs-guide">
+        <summary>Como configurar o OBS</summary>
+        <ol>
+          <li>No OBS, abra <strong>Configurações → Transmissão</strong> e escolha o serviço <strong>Personalizado</strong>.</li>
+          <li>Cole uma das duas opções prontas acima: o <strong>Servidor</strong> e a <strong>Chave de transmissão</strong> (vazia ou separada, conforme a opção). Use RTMPS na porta <strong>1936</strong> fora da LAN; RTMP na <strong>1935</strong> só na rede local.</li>
+          <li>Em <strong>Saída → Transmissão</strong>, use H.264, CBR, keyframe de 1 s, B-frames 0 e AAC 160 kbps em 48 kHz, uma faixa só (Track 1). Desligue multitrack/simulcast e evite HEVC/AV1.</li>
+          <li>Funciona no OBS do Windows, Linux ou macOS. Clique em <strong>Iniciar transmissão</strong> e confira a live na grade do site.</li>
+        </ol>
+        <p class="muted">Ao expirar, a chave atual derruba a live; gere uma nova. Para ver a chave sem gerar outra, use <strong>Visualizar</strong>.</p>
+        <p><a href="https://github.com/wilbresley/spartan-live/blob/main/docs/tecnico.md#obs-studio" target="_blank" rel="noopener noreferrer">Guia completo no GitHub</a></p>
+      </details>
       <p id="obs-warning" class="obs-warning hidden" role="status"></p>
       <div class="obs-actions">
         <button id="obs-generate" type="button">Gerar chave</button>

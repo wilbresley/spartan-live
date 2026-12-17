@@ -831,6 +831,37 @@ button.copy-fail {
 
 .obs-expiry-custom input { width: 100px; }
 
+.obs-guide {
+  padding: 10px 12px;
+  background: #101010;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.obs-guide summary {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.obs-guide ol {
+  margin: 10px 0 8px;
+  padding-left: 20px;
+}
+
+.obs-guide li + li { margin-top: 6px; }
+
+.obs-guide p { margin: 6px 0 0; }
+
+.obs-guide a {
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .obs-field select {
   height: 36px;
   padding: 0 10px;
@@ -1760,6 +1791,38 @@ body.tab-hidden .live-led .led {
   color: #f6f1f1;
   background: rgba(20, 20, 20, 0.72);
   border: 1px solid var(--line);
+}
+
+.peer-move {
+  margin-right: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  font-size: 13px;
+  letter-spacing: -1px;
+}
+
+.peer-move[hidden] { display: none; }
+
+.peer-dragging {
+  z-index: 40;
+  border-color: var(--accent-2) !important;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+  cursor: grabbing;
+  will-change: transform;
+}
+
+body.grid-dragging { user-select: none; }
+
+#video-container.peer-focus-mode .peer-move,
+.peer:fullscreen .peer-move {
+  display: none !important;
+}
+
+#live-rail button.rail-you {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+  padding-bottom: 12px;
 }
 
 .player-bar {

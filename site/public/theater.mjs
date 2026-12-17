@@ -257,7 +257,7 @@ export function touchRoster(book, name, viewerId, nick, kind, now = Date.now()) 
   room.set(viewerId, { nick, kind: kind || "owner", at: now });
 }
 
-export function listRoster(book, name, now = Date.now(), ttlMs = VIEWER_TTL_MS) {
+export function listRoster(book, name, now = Date.now(), ttlMs = VIEWER_TTL_MS, includeId = false) {
   const room = book.get(name);
   if (!room) return [];
   const people = [];
@@ -272,7 +272,7 @@ export function listRoster(book, name, now = Date.now(), ttlMs = VIEWER_TTL_MS) 
       room.delete(id);
       continue;
     }
-    people.push({ nick, kind: row.kind || "owner" });
+    people.push(includeId ? { id, nick, kind: row.kind || "owner" } : { nick, kind: row.kind || "owner" });
   }
   if (room.size === 0) book.delete(name);
   people.sort((a, b) => a.nick.localeCompare(b.nick, "pt-BR"));

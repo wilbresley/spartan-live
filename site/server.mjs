@@ -60,6 +60,7 @@ import { countViewers, dropViewer, listRoster, touchRoster, touchViewer, SAD_GIF
 import { cleanNick } from "./public/nick-tag.mjs";
 import { renderFirstAccessPage } from "./public/first-access.mjs";
 import { SETTING_KEYS, loadSettings, saveSettings } from "./settings.mjs";
+import { loadObsSessions, saveObsSessions } from "./obs-sessions.mjs";
 import {
   ACCESS_OWNER,
   ACCESS_PERM,
@@ -104,6 +105,7 @@ const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
 const ADMIN_FILE = path.join(DATA_DIR, "admin-inicial.txt");
 const GUEST_FILE = path.join(DATA_DIR, "guest.json");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+const OBS_SESSIONS_FILE = path.join(DATA_DIR, "obs-sessions.json");
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
 const THUMB_MAX = 1_500_000;
 const thumbMiss = new Map();
@@ -115,7 +117,8 @@ const guestsByStream = new Map();
 const permanentGuestsByStream = new Map();
 const rosterByStream = new Map();
 const shareByStream = new Map();
-const obsSessions = new Map();
+let obsSessions = new Map();
+let obsSessionsLoaded = false;
 // users.json é lido em quase todo pedido (sessão, publish, admin). Igual ao guest.json:
 // guarda o último conteúdo e só relê quando o arquivo muda.
 let usersCache = { key: "", store: null };
@@ -443,6 +446,11 @@ export function accessIdOf(session, now = Date.now()) {
   return 0;
 }
 
+export function isLiveOwner(session, guest, name) {
+  if (guest || !session || !name) return false;
+  return normalizeUserName(session.u) === String(name).toLowerCase();
+}
+
 export function guestMaySee(session, name, now = Date.now()) {
   const id = accessIdOf(session, now);
   if (id === ACCESS_OWNER) return true;
@@ -553,6 +561,7 @@ const STATIC = {
   "/view-mode.mjs": { file: "view-mode.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/users-ui.mjs": { file: "users-ui.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/identity-label.mjs": { file: "identity-label.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/grid-order.mjs": { file: "grid-order.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8", cache: "no-cache" },
   "/mobile.css": { file: "mobile.css", type: "text/css; charset=utf-8", cache: "no-cache" },
   "/entrar.mp3": { file: "entrar.mp3", type: "audio/mpeg", cache: "public, max-age=86400" },
@@ -764,9 +773,10 @@ function isPrivateClientAddress(value) {
   return text.startsWith("fc") || text.startsWith("fd") || text.startsWith("fe80");
 }
 
-function watcherKey(req, guest, kind = "") {
+function watcherKey(req, guest, kind = "", account = "") {
   const who = guest ? (kind === "permanent" ? "gp" : "g") : "o";
   const agent = String(req.headers["user-agent"] || "").slice(0, 64);
+  if (!guest && account) return `${who}|${account}|${clientIp(req)}|${agent}`;
   return `${who}|${clientIp(req)}|${agent}`;
 }
 
@@ -1820,10 +1830,14 @@ async function handleMtxAuth(req, res, url) {
   }
   mtxFails.delete(ip);
   if (action === "publish" && publishedPath) {
+    ensureObsSessionsLoaded();
+    const had = obsSessions.has(publishedPath);
     if (publishedObs && publishedObs.expAt > 0) {
       obsSessions.set(publishedPath, publishedObs);
-    } else {
+      persistObsSessions();
+    } else if (had) {
       obsSessions.delete(publishedPath);
+      persistObsSessions();
     }
   }
   sendJson(res, 200, { ok: true, user: action === "publish" ? normalizeUserName(authUser) : user });
@@ -1930,10 +1944,36 @@ function obsExpiryFromBody(body, now = Date.now()) {
   return { expAt };
 }
 
-async function kickAccountLives(name) {
-  for (const [path, session] of obsSessions) {
-    if (session.user === name) obsSessions.delete(path);
+function ensureObsSessionsLoaded() {
+  if (obsSessionsLoaded) return;
+  obsSessionsLoaded = true;
+  const loaded = loadObsSessions(OBS_SESSIONS_FILE);
+  if (loaded.corrupt) console.warn("obs-sessions.json invalido: ignorado.");
+  const roomsStore = readRoomsStore();
+  let users = null;
+  try { users = readUsersStore(); } catch { /* sem users.json ainda */ }
+  for (const [pathKey, row] of loaded.store) {
+    const parsed = splitStreamPath(pathKey, roomsStore);
+    if (!parsed || parsed.nick !== row.user) continue;
+    if (users && !findUser(users, row.user)) continue;
+    obsSessions.set(pathKey, { user: row.user, expAt: row.expAt });
   }
+}
+
+function persistObsSessions() {
+  saveObsSessions(OBS_SESSIONS_FILE, obsSessions);
+}
+
+async function kickAccountLives(name) {
+  ensureObsSessionsLoaded();
+  let changed = false;
+  for (const [path, session] of obsSessions) {
+    if (session.user === name) {
+      obsSessions.delete(path);
+      changed = true;
+    }
+  }
+  if (changed) persistObsSessions();
   try {
     const live = await listAllStreams();
     for (const stream of live) {
@@ -1945,6 +1985,7 @@ async function kickAccountLives(name) {
 }
 
 async function sweepExpiredObs() {
+  ensureObsSessionsLoaded();
   if (!obsSessions.size) return;
   let live;
   try {
@@ -1952,18 +1993,24 @@ async function sweepExpiredObs() {
   } catch {
     return;
   }
-  const active = new Set(live.map((stream) => stream.fullPath));
+  const active = new Map(live.map((stream) => [stream.fullPath, stream.name]));
   const now = Date.now();
+  let changed = false;
+  const expired = [];
   for (const [fullPath, session] of [...obsSessions]) {
-    if (!active.has(fullPath)) {
+    if (!active.has(fullPath) || active.get(fullPath) !== session.user) {
       obsSessions.delete(fullPath);
+      changed = true;
       continue;
     }
     if (session.expAt > 0 && now >= session.expAt) {
       obsSessions.delete(fullPath);
-      await kickPath(fullPath);
+      changed = true;
+      expired.push(fullPath);
     }
   }
+  if (changed) persistObsSessions();
+  for (const fullPath of expired) await kickPath(fullPath);
 }
 
 const obsExpirySweep = setInterval(() => { void sweepExpiredObs(); }, 15_000);
@@ -2098,7 +2145,8 @@ async function handleObs(req, res, pathname) {
     }
     const at = Date.now();
     stoppedUntil.set(fullPath, { at, until: at + 2 * 60 * 1000 });
-    obsSessions.delete(fullPath);
+    ensureObsSessionsLoaded();
+    if (obsSessions.delete(fullPath)) persistObsSessions();
     deleteThumb(fullPath);
     await kickPath(fullPath);
     sendJson(res, 200, { ok: true });
@@ -2484,7 +2532,7 @@ async function handle(req, res) {
     const names = Array.isArray(body.names) ? body.names : [];
     const accessId = accessIdOf(session);
     const kind = accessId === ACCESS_PERM ? "permanent" : (accessId === ACCESS_TEMP ? "temporary" : (guest ? "temporary" : "owner"));
-    const viewerKey = watcherKey(req, guest, kind);
+    const viewerKey = watcherKey(req, guest, kind, guest ? "" : session.u);
     const now = Date.now();
     const book = accessId === ACCESS_OWNER
       ? viewersByStream
@@ -2510,7 +2558,7 @@ async function handle(req, res) {
       const fullPath = streamPath(room, name);
       const accessId = accessIdOf(session);
       const kind = accessId === ACCESS_PERM ? "permanent" : (accessId === ACCESS_TEMP ? "temporary" : "");
-      const viewerKey = watcherKey(req, guest, kind);
+      const viewerKey = watcherKey(req, guest, kind, guest ? "" : session.u);
       dropViewer(viewersByStream, fullPath, viewerKey);
       dropViewer(guestsByStream, fullPath, viewerKey);
       dropViewer(permanentGuestsByStream, fullPath, viewerKey);
@@ -2528,6 +2576,9 @@ async function handle(req, res) {
     }
     if (!requireRoom(session, room, res)) return;
     const now = Date.now();
+    const accessId = accessIdOf(session);
+    const kind = accessId === ACCESS_PERM ? "permanent" : (accessId === ACCESS_TEMP ? "temporary" : "owner");
+    const viewerKey = watcherKey(req, guest, kind, guest ? "" : session.u);
     const names = new Set();
     try {
       for (const stream of await listStreams(room)) names.add(stream.name);
@@ -2543,12 +2594,15 @@ async function handle(req, res) {
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
       .map((name) => {
         const fullPath = streamPath(room, name);
+        const people = listRoster(rosterByStream, fullPath, now, undefined, true)
+          .map((row) => ({ nick: row.nick, kind: row.kind, you: row.id === viewerKey }));
         return {
           name,
+          you: isLiveOwner(session, guest, name),
           viewers: countViewers(viewersByStream, fullPath, now),
           guests: countViewers(guestsByStream, fullPath, now),
           permanent: countViewers(permanentGuestsByStream, fullPath, now),
-          people: listRoster(rosterByStream, fullPath, now),
+          people,
         };
       });
     sendJson(res, 200, { lives });
@@ -2574,6 +2628,7 @@ async function handle(req, res) {
       .filter((stream) => guestMaySee(session, stream.fullPath))
       .map((stream) => ({
         name: stream.name,
+        you: isLiveOwner(session, guest, stream.name),
         readyTime: stream.readyTime,
         thumbAt: thumbStamp(stream.fullPath),
         viewers: countViewers(viewersByStream, stream.fullPath, now),

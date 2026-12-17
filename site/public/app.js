@@ -1,6 +1,7 @@
 import { formatOnAir, isFollowingLive, liveLedSynced, playbackGlitch, rewindWindow, shouldSnapToLive } from "./buffer-math.mjs";
 import { guestEndMessage, guestRemainLabel, PERMANENT_HOLD_MS } from "./guest-link.mjs";
 import { cleanNick, kindMark, NICK_KEY, sortPeople } from "./nick-tag.mjs";
+import { normalizeGridOrder, orderNames, moveName } from "./grid-order.mjs";
 import { dueChimes, freshArrivals, nextPresence } from "./presence.mjs";
 import { createRailState, railAfterEmpty } from "./rail-peek.mjs";
 import { claimReturn, pruneReturns, rememberReturn } from "./quick-return.mjs";
@@ -304,7 +305,7 @@ function paintMobileChrome() {
   if (!on) return;
   const watching = visiblePeers();
   const focused = watching.find((peer) => peer.el.classList.contains("peer-focus")) || watching[watching.length - 1];
-  if (mTitle) mTitle.textContent = mobileGrid && watching.length > 1 ? "Spartan Live" : (focused?.name || "Spartan Live");
+  if (mTitle) mTitle.textContent = mobileGrid && watching.length > 1 ? "Spartan Live" : (focused ? peerLabel(focused) : "Spartan Live");
   if (mSub) {
     mSub.textContent = count?.textContent || "";
     mSub.className = count?.className || "";
@@ -332,7 +333,8 @@ function paintMobileChrome() {
   for (const peer of watching) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = peer.name;
+    button.textContent = peerLabel(peer);
+    button.title = peer.name;
     button.classList.toggle("is-on", !mobileGrid && peer === focused);
     button.addEventListener("click", () => {
       mobileGrid = false;
@@ -699,6 +701,33 @@ window.setInterval(() => {
 
 const peers = new Map();
 const catalog = new Map();
+const GRID_ORDER_KEY = `spartan-live-grid-order-${ROOM_SLUG || "principal"}`;
+let gridOrder = loadGridOrder();
+let gridDrag = null;
+
+function loadGridOrder() {
+  try {
+    const raw = localStorage.getItem(GRID_ORDER_KEY);
+    return raw ? normalizeGridOrder(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberGridOrder() {
+  try { localStorage.setItem(GRID_ORDER_KEY, JSON.stringify(normalizeGridOrder(gridOrder))); } catch { /* sem armazenamento */ }
+}
+
+function applyGridOrder() {
+  const ordered = orderNames([...peers.keys()], gridOrder);
+  const present = new Set(ordered);
+  gridOrder = normalizeGridOrder([...ordered, ...gridOrder.filter((name) => !present.has(name))]);
+  for (const [name, peer] of peers) {
+    const index = ordered.indexOf(name);
+    if (index >= 0) peer.el.style.order = String(index);
+  }
+}
+
 let presence = { primed: false, people: {} };
 let returns = {};
 const CHIME_RECENT_KEY = "spartan-live-chime-recent";
@@ -1150,7 +1179,9 @@ function paintAudienceList() {
       const button = document.createElement("button");
       button.type = "button";
       const marks = audienceMarks(live.viewers, live.guests, live.permanent);
-      button.textContent = marks ? `${live.name}  ${marks}` : live.name;
+      const label = liveLabel(live.name, live.you);
+      button.textContent = marks ? `${label}  ${marks}` : label;
+      button.title = live.name;
       button.addEventListener("click", () => {
         audienceLive = live.name;
         paintAudienceList();
@@ -1161,7 +1192,7 @@ function paintAudienceList() {
     return;
   }
   const live = audienceCache.find((row) => row.name === audienceLive);
-  audienceTitle.textContent = `Espectadores · ${audienceLive}`;
+  audienceTitle.textContent = `Espectadores · ${liveLabel(audienceLive, Boolean(live?.you))}`;
   audienceBack?.classList.remove("hidden");
   const people = sortPeople(live?.people || []);
   if (!people.length) {
@@ -1175,7 +1206,10 @@ function paintAudienceList() {
   for (const person of people) {
     const item = document.createElement("li");
     const mark = kindMark(person.kind);
-    item.textContent = mark ? `${person.nick}  ${mark}` : person.nick;
+    const label = person.you
+      ? (live?.you ? "Você (transmitindo)" : "Você")
+      : person.nick;
+    item.textContent = mark ? `${label}  ${mark}` : label;
     audienceList.append(item);
   }
 }
@@ -1184,7 +1218,7 @@ async function openAudience(liveName = "") {
   if (viewerRole === "guest") return;
   try {
     const data = await api(roomApi("/api/audience"));
-    audienceCache = Array.isArray(data.lives) ? data.lives : [];
+    audienceCache = sortLiveRows(Array.isArray(data.lives) ? data.lives : []);
     audienceLive = liveName && audienceCache.some((live) => live.name === liveName) ? liveName : "";
     audiencePop.classList.remove("hidden");
     paintAudienceList();
@@ -1539,7 +1573,24 @@ async function api(path, options = {}) {
 }
 
 function visiblePeers() {
-  return [...peers.values()].filter((peer) => !peer.hidden);
+  return [...peers.values()]
+    .filter((peer) => !peer.hidden)
+    .sort((a, b) => (Number(a.el?.style.order) || 0) - (Number(b.el?.style.order) || 0));
+}
+
+function liveLabel(name, you) {
+  return you ? "Você" : name;
+}
+
+function peerLabel(peer) {
+  return liveLabel(peer?.name || "", Boolean(peer?.you));
+}
+
+function sortLiveRows(rows, nameKey = "name") {
+  return [...rows].sort((a, b) => {
+    if (Boolean(a.you) !== Boolean(b.you)) return a.you ? -1 : 1;
+    return String(a[nameKey] || "").localeCompare(String(b[nameKey] || ""), "pt-BR");
+  });
 }
 
 function visibleCount() {
@@ -1683,14 +1734,170 @@ function refreshGrid() {
   else count.textContent = online === 1 ? "1 ao vivo" : `${online} ao vivo`;
   count.classList.toggle("is-live", online > 0);
   count.classList.toggle("is-off", online === 0);
+  applyGridOrder();
   showVideo();
   syncLiveFocus();
+  paintMoveHandles();
   resizePeers();
   renderHidden();
   renderRail();
   paintRail();
   paintMobileChrome();
 }
+
+function paintMoveHandles() {
+  const canMove = visibleCount() > 1 && !videoContainer.classList.contains("peer-focus-mode");
+  for (const peer of peers.values()) {
+    if (peer.moveButton) peer.moveButton.hidden = !canMove;
+  }
+}
+
+function peerLayoutRect(peer) {
+  const el = peer.el;
+  const parent = el.offsetParent || peersEl;
+  const pr = parent.getBoundingClientRect();
+  return {
+    left: pr.left + parent.clientLeft + el.offsetLeft,
+    top: pr.top + parent.clientTop + el.offsetTop,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  };
+}
+
+function positionDraggedPeer() {
+  if (!gridDrag) return;
+  const { peer, pointerX, pointerY, offsetX, offsetY } = gridDrag;
+  const base = peerLayoutRect(peer);
+  const dx = pointerX - offsetX - base.left;
+  const dy = pointerY - offsetY - base.top;
+  peer.el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.02)`;
+}
+
+let suppressGridClickUntil = 0;
+
+function beginGridDrag(event, name) {
+  if (gridDrag) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  if (event.isPrimary === false) return;
+  const peer = peers.get(name);
+  if (!peer || visibleCount() <= 1 || videoContainer.classList.contains("peer-focus-mode")) return;
+  if (peer.el.matches(":fullscreen")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = peerLayoutRect(peer);
+  const handle = event.currentTarget;
+  try { handle?.setPointerCapture?.(event.pointerId); } catch { /* opcional */ }
+  gridDrag = {
+    peer,
+    name,
+    startX: event.clientX,
+    startY: event.clientY,
+    pointerId: event.pointerId,
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+    offsetX: event.clientX - rect.left,
+    offsetY: event.clientY - rect.top,
+    target: "",
+    moved: false,
+    initialOrder: orderNames([...peers.keys()], gridOrder),
+  };
+  peer.el.classList.add("peer-dragging");
+  document.body.classList.add("grid-dragging");
+  window.addEventListener("pointermove", onGridDragMove, { passive: false });
+  window.addEventListener("pointerup", onGridDragEnd);
+  window.addEventListener("pointercancel", onGridDragEnd);
+}
+
+function onGridDragMove(event) {
+  if (!gridDrag || event.pointerId !== gridDrag.pointerId) return;
+  event.preventDefault();
+  const drag = gridDrag;
+  drag.pointerX = event.clientX;
+  drag.pointerY = event.clientY;
+  if (!drag.moved) {
+    if (Math.hypot(drag.pointerX - drag.startX, drag.pointerY - drag.startY) < 3) return;
+    drag.moved = true;
+  }
+  positionDraggedPeer();
+  let target = "";
+  for (const other of visiblePeers()) {
+    if (other === drag.peer) continue;
+    const rect = peerLayoutRect(other);
+    if (
+      drag.pointerX >= rect.left && drag.pointerX <= rect.left + rect.width
+      && drag.pointerY >= rect.top && drag.pointerY <= rect.top + rect.height
+    ) {
+      target = other.name;
+      break;
+    }
+  }
+  if (!target || target === drag.target) return;
+  drag.target = target;
+  const present = orderNames([...peers.keys()], gridOrder);
+  const next = moveName(present, drag.name, target);
+  if (next.join("\n") === present.join("\n")) return;
+  const before = new Map();
+  for (const peer of visiblePeers()) {
+    if (peer !== drag.peer) before.set(peer.name, peerLayoutRect(peer));
+  }
+  gridOrder = normalizeGridOrder([...next, ...gridOrder.filter((item) => !next.includes(item))]);
+  applyGridOrder();
+  positionDraggedPeer();
+  if (typeof Element !== "undefined" && typeof Element.prototype.animate === "function") {
+    for (const peer of visiblePeers()) {
+      if (peer === drag.peer) continue;
+      const oldRect = before.get(peer.name);
+      if (!oldRect) continue;
+      const nowRect = peerLayoutRect(peer);
+      const dx = oldRect.left - nowRect.left;
+      const dy = oldRect.top - nowRect.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      peer.el.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }],
+        { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" },
+      );
+    }
+  }
+}
+
+function onGridDragEnd(event) {
+  if (!gridDrag) return;
+  if (event && event.pointerId !== undefined && event.pointerId !== gridDrag.pointerId) return;
+  const drag = gridDrag;
+  gridDrag = null;
+  window.removeEventListener("pointermove", onGridDragMove);
+  window.removeEventListener("pointerup", onGridDragEnd);
+  window.removeEventListener("pointercancel", onGridDragEnd);
+  document.body.classList.remove("grid-dragging");
+  suppressGridClickUntil = Date.now() + 250;
+  const peer = drag.peer;
+  if (drag.moved) {
+    if (typeof Element !== "undefined" && typeof Element.prototype.animate === "function") {
+      peer.el.style.transition = "transform 180ms cubic-bezier(.2,.8,.2,1), box-shadow 180ms ease";
+      peer.el.getBoundingClientRect();
+      peer.el.style.transform = "none";
+      window.setTimeout(() => {
+        if (!gridDrag) peer.el.style.transition = "";
+        peer.el.classList.remove("peer-dragging");
+      }, 200);
+    } else {
+      peer.el.style.transform = "";
+      peer.el.classList.remove("peer-dragging");
+    }
+    rememberGridOrder();
+  } else {
+    peer.el.style.transform = "";
+    peer.el.style.transition = "";
+    peer.el.classList.remove("peer-dragging");
+  }
+}
+
+document.addEventListener("click", (event) => {
+  if (Date.now() >= suppressGridClickUntil) return;
+  suppressGridClickUntil = 0;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
 
 function paintAudience(holder, viewers, guests, permanent = 0, opts = {}) {
   const marks = audienceMarks(viewers, guests, permanent);
@@ -1719,12 +1926,14 @@ function paintAudience(holder, viewers, guests, permanent = 0, opts = {}) {
 
 function renderRail() {
   rail.replaceChildren();
-  for (const entry of catalog.values()) {
+  for (const entry of sortLiveRows([...catalog.values()])) {
     const button = document.createElement("button");
     button.type = "button";
     const nameSpan = document.createElement("span");
     nameSpan.className = "rail-name";
-    nameSpan.textContent = entry.name;
+    nameSpan.textContent = liveLabel(entry.name, entry.you);
+    button.title = entry.name;
+    if (entry.you) button.classList.add("rail-you");
     const pair = document.createElement("span");
     pair.className = "audience-pair";
     paintAudience(pair, entry.viewers, entry.guests, entry.permanent);
@@ -1908,6 +2117,8 @@ function playerGlyph(kind) {
 
 function addStream(stream) {
   if (peers.has(stream.name)) return;
+  const catalogEntry = catalog.get(stream.name);
+  const isYou = Boolean(stream.you || catalogEntry?.you);
   const el = document.createElement("article");
   el.className = "peer paused";
   const video = document.createElement("video");
@@ -1924,7 +2135,9 @@ function addStream(stream) {
   feeder.className = "feeder";
   const nameplate = document.createElement("div");
   nameplate.className = "peer-name";
-  nameplate.textContent = stream.name;
+  nameplate.textContent = liveLabel(stream.name, isYou);
+  nameplate.title = stream.name;
+  nameplate.setAttribute("aria-label", stream.name);
   const actions = document.createElement("div");
   actions.className = "peer-actions";
   const viewersBadge = document.createElement("span");
@@ -1933,6 +2146,14 @@ function addStream(stream) {
   close.type = "button";
   close.setAttribute("aria-label", "Parar de assistir");
   close.textContent = "X";
+  const moveButton = document.createElement("button");
+  moveButton.type = "button";
+  moveButton.className = "peer-move";
+  moveButton.setAttribute("aria-label", `Mover ${stream.name}`);
+  moveButton.title = "Segure e arraste para mover";
+  moveButton.textContent = "⋮⋮";
+  moveButton.addEventListener("click", (event) => event.stopPropagation());
+  moveButton.addEventListener("pointerdown", (event) => beginGridDrag(event, stream.name));
   const bar = document.createElement("div");
   bar.className = "player-bar";
   const play = document.createElement("button");
@@ -2308,7 +2529,7 @@ function addStream(stream) {
     queueAppend() {}, stop() {}, video, hls: null, feeder, userPaused: false,
     offline: false, offlineAt: 0, switching: false, lastTime: 0, lastMove: Date.now(), moves: 0,
     highTime: 0, glitchAt: 0,
-    started: false, name: stream.name, readyAt: catalog.get(stream.name)?.readyAt || Date.now(),
+    started: false, name: stream.name, you: isYou, nameplate, moveButton, readyAt: catalog.get(stream.name)?.readyAt || Date.now(),
     poster, posterStamp, viewersBadge, switchNote,
     toggleMute() {
       if (video.muted || video.volume === 0) applyVolume(savedVolume || 100);
@@ -2343,9 +2564,14 @@ function addStream(stream) {
     removeStream(stream.name);
     refreshGrid();
   });
-  actions.append(viewersBadge, close);
+  actions.append(moveButton, viewersBadge, close);
   el.append(video, poster, feeder, offlineNote, switchNote, bigPlay, nameplate, actions, bar, exitFs);
   peersEl.append(el);
+  if (!gridOrder.includes(stream.name)) {
+    gridOrder = normalizeGridOrder([...gridOrder, stream.name]);
+    rememberGridOrder();
+  }
+  applyGridOrder();
   let link = null;
   function openLink() {
     if (link) {
@@ -2411,6 +2637,7 @@ function addStream(stream) {
     mediaLink.hls = null;
   };
   peers.set(stream.name, peer);
+  applyGridOrder();
   bindPeerUi(peer, stream.name);
 }
 
@@ -2577,6 +2804,7 @@ async function refresh() {
     const viewersMap = new Map(data.streams.map((stream) => [stream.name, Number(stream.viewers) || 0]));
     const guestsMap = new Map(data.streams.map((stream) => [stream.name, Number(stream.guests) || 0]));
     const permanentMap = new Map(data.streams.map((stream) => [stream.name, Number(stream.permanent) || 0]));
+    const youMap = new Map(data.streams.map((stream) => [stream.name, Boolean(stream.you)]));
     for (const name of stopped) {
       catalog.delete(name);
       const endedPeer = peers.get(name);
@@ -2604,13 +2832,18 @@ async function refresh() {
       phase.entry.viewers = viewers;
       phase.entry.guests = guests;
       phase.entry.permanent = permanent;
+      phase.entry.you = youMap.get(name) ?? Boolean(current.you);
       catalog.set(name, phase.entry);
       const peer = peers.get(name);
       if (Number.isFinite(phase.entry.readyAt) && peer) peer.readyAt = phase.entry.readyAt;
+      if (peer && Boolean(peer.you) !== Boolean(phase.entry.you)) {
+        peer.you = Boolean(phase.entry.you);
+        if (peer.nameplate) peer.nameplate.textContent = liveLabel(name, peer.you);
+      }
       if (peer?.viewersBadge) {
         paintAudience(peer.viewersBadge, viewers, guests, permanent, {
           clickable: viewerRole !== "guest" && viewerCountsVisible(),
-          liveName: stream.name,
+          liveName: name,
         });
       }
       const posterStamp = Number(phase.entry.thumbAt) || 0;
@@ -2711,11 +2944,11 @@ async function playAllLives() {
     if (!error.guestEnded) say("Não consegui atualizar as lives.");
     return;
   }
-  const names = [...catalog.values()]
-    .filter((entry) => !entry.offline)
-    .map((entry) => entry.name);
+  const all = [...catalog.values()].filter((entry) => !entry.offline);
+  const own = all.filter((entry) => entry.you);
+  const names = all.filter((entry) => !entry.you).map((entry) => entry.name);
   if (!names.length) {
-    say("Ninguém ao vivo agora.");
+    say(own.length ? "Só você está ao vivo. Para ver sua live, adicione manualmente." : "Ninguém ao vivo agora.");
     return;
   }
   if (isMobileView()) {

@@ -168,6 +168,14 @@ test("conta gera chave, recebe as duas opções e publica no próprio nome", asy
     });
     assert.equal(ok.status, 200);
 
+    const sessionFile = path.join(dataDir, "obs-sessions.json");
+    assert.equal(fs.existsSync(sessionFile), true);
+    const savedRaw = fs.readFileSync(sessionFile, "utf8");
+    assert.equal(savedRaw.includes(made.json.key), false, "a chave nunca vai para o arquivo de sessões");
+    const saved = JSON.parse(savedRaw);
+    assert.equal(saved.sessions.ana.user, "ana");
+    assert.equal(saved.sessions.ana.expAt, made.json.expAt);
+
     // O MediaMTX manda o `pass` do RTMP também no campo `token`. O fluxo do .exe
     // (token curto) precisa continuar funcionando quando isso acontece.
     const publishToken = await ask(server, {
@@ -265,6 +273,12 @@ test("convidado não gera chave e revogar encerra a autorização", async () => 
       body: "{}",
     });
     assert.equal(revoke.status, 200);
+
+    const sessionFile = path.join(dataDir, "obs-sessions.json");
+    if (fs.existsSync(sessionFile)) {
+      const saved = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+      assert.equal(saved.sessions.ana, undefined, "revogar tira a sessão do arquivo");
+    }
 
     const after = await mtxAuth(server, {
       action: "publish",

@@ -262,7 +262,11 @@ No formulário de criar sala, **Nome da sala** é o título (pode ter espaço/ac
 
 O programa Windows aceita **só o domínio**: depois do login ele busca as salas ativas da conta e mostra o seletor (0/1/várias). A lista mostra **só o nome** da sala; o slug só aparece se duas salas tiverem exatamente o mesmo nome. O seletor abre a lista **abaixo** do campo, no mesmo padrão de Tela/Som/Qualidade, e o botão **↻** ao lado atualiza a lista sem fechar o programa. Se a sala escolhida deixou de estar liberada, o Transmitir avisa e não abre o `ffmpeg`; use o ↻ para atualizar. Também aceita `https://domínio/sala` para já pré-selecionar e validar. A live vai para `<sala>/<apelido>`; na principal, `<apelido>`. Uma live por instância; com a live no ar o seletor fica desativado.
 
-No menu **Lives** de Ajustes (antes “Imagem”), **Reproduzir todas** abre na grade todas as lives ativas que a pessoa pode ver e dá play em todas; no celular entra no modo grade. Quando alguém **para** a live, o quadro mostra “Live encerrada. Esta janela fecha em 10s.” e conta 10…1, fechando só aquela janela; queda de conexão de verdade continua com “Offline. Aguardando a reconexão.” por 90s.
+No menu **Lives** de Ajustes (antes “Imagem”), **Reproduzir todas** abre na grade todas as lives ativas que a pessoa pode ver, **menos a própria live**, e dá play em todas; no celular entra no modo grade. Se a própria live já tiver sido adicionada manualmente ao grid, ela não é removida nem pausada pelo botão; se só houver a própria live, o aviso diz para adicioná-la manualmente. Quando alguém **para** a live, o quadro mostra “Live encerrada. Esta janela fecha em 10s.” e conta 10…1, fechando só aquela janela; queda de conexão de verdade continua com “Offline. Aguardando a reconexão.” por 90s.
+
+A própria live aparece como **“Você”** no card e nas listas de lives; nas listas (rail do PC, lista mobile e “Lives” de Espectadores) ela fica sempre no topo, seguida por um separador e pelas outras em ordem alfabética. Na lista de espectadores, a conta que está assistindo à própria live aparece como **“Você (transmitindo)”**; nas outras, o próprio registro aparece como **“Você”** e os demais mantêm o apelido normal. A contagem continua incluindo você como espectador. O apelido real fica guardado em `title`/`aria-label` e não muda chaves de volume, miniatura ou HLS.
+
+Cada card do grid tem um botão **Mover** (⋮⋮) no canto superior esquerdo, só visível quando há duas ou mais lives e fora de foco único/tela cheia. Segure e arraste: o card levanta e segue o ponteiro, o slot no grid troca ao cruzar o centro de outro card e os vizinhos fazem um ajuste curto; ao soltar, o card assenta no novo lugar. O vídeo não é clonado nem movido no DOM — só `order` CSS e `transform` —, então o HLS/áudio não param. A ordem fica no `localStorage` por sala (`spartan-live-grid-order-<slug>`), é local do navegador e não afeta outros usuários; lives novas entram no fim.
 
 ## RTMPS (transmitir de fora)
 
@@ -310,6 +314,19 @@ outra. A validade padrão é 7 dias, com atalhos de 3h a 1 ano, campo personaliz
 dias, meses ou anos) e Permanente; ao expirar, novas publicações são recusadas e a live
 ativa é encerrada. Chaves criadas antes do Visualizar continuam valendo como
 permanentes, mas só podem ser mostradas depois de gerar uma nova.
+
+O diálogo **Ajustes → Conta → OBS Studio** tem um bloco recolhível
+**Como configurar o OBS** com o passo a passo, as configurações recomendadas e um link
+discreto para esta seção no GitHub. O guia inline basta para configurar o OBS sem sair
+do site.
+
+O site acompanha as sessões OBS ativas com expiração em `obs-sessions.json` no volume
+`spartan-viewer`. O arquivo guarda só caminho, apelido e `expAt` — nunca chave, token ou
+senha —, tem limite de 512 entradas/64 KiB, é reescrito atomicamente com permissão
+`600` e remove a entrada quando a live encerra, a chave é revogada/rotacionada ou expira.
+Arquivo corrompido ou grande demais é ignorado e vira um único `.corrupt`; o site sobe
+normal. Se o site reiniciar no meio de uma live, ele relê o arquivo e volta a derrubar a
+sessão vencida; se o motor estiver fora, o arquivo é mantido até a próxima varredura.
 
 Ao gerar a chave, o site mostra duas opções prontas com a mesma chave, para não precisar
 editar URL:
@@ -443,6 +460,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **121 testes do site** e **66 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **129 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

@@ -27,7 +27,10 @@ Quem assiste só precisa de um navegador.
 - **Contas e convidados:** admin, usuários com senha, convites temporários de 3/6/12/24h
   ou permanentes, e link de primeiro acesso de 24h.
 - **Windows + OBS:** captura de tela/janela/áudio pelo `.exe` ou publique pelo OBS com
-  uma chave própria por conta, com validade e botão **Visualizar**.
+  uma chave própria por conta, com validade, botão **Visualizar** e guia de configuração
+  dentro do site.
+- **Do seu jeito:** sua live aparece como **Você**; **Reproduzir todas** deixa a sua de
+  fora; arraste os cards para reordenar o grid (ordem local do navegador).
 - **Privacidade:** cada instalação gera seus próprios segredos; `.env` e senhas ficam
   fora do git.
 
