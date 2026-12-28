@@ -47,7 +47,8 @@
   `py -3.14`, `stamp_icon.py` confere o ícone sem Pillow e o `.exe` novo foi
   publicado em `download/SpartanLive.exe`.
 - CI no GitHub Actions (Node 26 + Python 3.14), Dependabot e alertas de segurança
-  ativados; script `scripts/backup-data.sh` para backup do volume.
+  ativados (Dependabot cobre pip, `site/Dockerfile` e actions; MediaMTX/hls.js/FFmpeg
+  ficam na conferência manual); script `scripts/backup-data.sh` para backup do volume.
 - Testes: **140 do site** e **66 do programa**, mais os dois jobs do CI no GitHub.
 
 ## 17/12/2026 — Admin sem transmissão, Chaves OBS, modal de confirmação e títulos

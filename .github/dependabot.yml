@@ -6,12 +6,8 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
 
-  - package-ecosystem: "docker"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-
+  # Dockerfile do site. O docker-compose da raiz (MediaMTX) não é suportado pelo
+  # Dependabot; a atualização dele é manual e está em docs/tecnico.md.
   - package-ecosystem: "docker"
     directory: "/site"
     schedule:
