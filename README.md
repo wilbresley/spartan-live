@@ -34,6 +34,9 @@ Quem assiste só precisa de um navegador.
   fora; arraste os cards para reordenar o grid (ordem local do navegador).
 - **Privacidade:** cada instalação gera seus próprios segredos; `.env` e senhas ficam
   fora do git.
+- **Proteção contra abuso:** rate limit separado para login, publicação, HLS e rotas
+  públicas, por cliente real (IP/conta/sessão), sem usar o IP do container do motor como
+  chave; scrypt assíncrono, CSP e cabeçalhos de segurança.
 
 ## 🧭 Como funciona
 
@@ -49,6 +52,9 @@ flowchart LR
 - **Site** cuida de login, salas, convites, chave OBS, chaves de acesso e entrega do HLS.
 - **Player** usa o navegador, com modo teatro, grade, volume por pessoa e controles de
   quem está assistindo.
+
+Stack principal: **Node.js 26.15.1** no site, **MediaMTX 1.23.0** no motor, **hls.js
+1.7.5** no player e **Python 3.14.11 + PySide6 6.12.1 + FFmpeg 9.1** no `SpartanLive.exe`.
 
 ## 🎥 Transmitir de onde?
 
@@ -110,6 +116,13 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
   **Visualizar**, tem validade configurável e pode ser revogada a qualquer momento.
 - Para transmitir de fora, use **RTMPS na 1936**. A porta 1935 sem criptografia fica só
   para a LAN e para o `.exe` antigo em transição.
+- O rate limit usa o IP real do cliente, a conta ou a sessão — nunca o IP do container do
+  motor. Atrás do Nginx Proxy Manager, mantenha **Cache Assets desligado**, buffering e
+  timeouts de HLS, `/api/mtx-auth` bloqueado publicamente e `TRUSTED_PROXIES` correto se o
+  proxy mudar de host ou o domínio passar pela Cloudflare.
+- A senha inicial do admin fica somente em `/app/data/admin-inicial.txt` (`0600`), sem
+  cópia no log, e é apagada quando a senha é definida.
+- Testes: **140 do site** e **66 do programa**, com CI no GitHub Actions.
 
 ---
 
