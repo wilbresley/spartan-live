@@ -1,5 +1,54 @@
 # Changelog
 
+## 28/12/2026 — Segurança, rate limit por cliente, NPM e atualização da stack
+
+### Rate limit e autenticação
+
+- `/api/mtx-auth` deixou de usar o IP do container do motor como chave: falhas de
+  `publish` contam pelo `body.ip` (20/min), enquanto `read`/`api`/`metrics`/`pprof`
+  nunca entram no bloqueio e continuam liberados para o MediaMTX. Chamadas com
+  `X-Forwarded-For` ou de origem não privada são recusadas com 403.
+- Rotas do publicador (`/api/viewers`, `/api/share`, `/api/stop`, `/api/claim`,
+  `/api/switch`, `/api/thumb`, `/api/publisher/publish-token`) ganharam limite de
+  8 falhas/5 min por IP antes do scrypt.
+- Login tem 8 falhas/5 min por IP e 20 falhas/15 min por conta; sucesso limpa só a
+  conta. HLS ganhou token bucket por sessão/IP (`HLS_RATE_PER_SECOND`, `HLS_BURST`,
+  `HLS_IP_RATE_PER_SECOND`, `HLS_IP_BURST`, `HLS_MAX_CONCURRENT`) e limite de upstreams
+  simultâneos. Rotas públicas/convites e HLS sem sessão têm bucket de abuso próprio.
+- Todos os 429 enviam `Retry-After`. A verificação de senha nas rotas HTTP passou a usar
+  scrypt assíncrono, com custo falso para usuário inexistente (sem congelar o event loop
+  nem vazar nomes por tempo).
+- `TRUSTED_PROXIES` aceita IPv4 e IPv6/CIDR; `obsRequestHost` só aceita
+  `X-Forwarded-Host` de proxy confiável; acesso pelo domínio público via Split DNS
+  devolve RTMPS 1936 em vez de cair no RTMP local.
+- Cabeçalhos completos de CSP, HSTS, Permissions-Policy, COOP/CORP; rejeição de JSON
+  nulo/array; timeouts e limite de headers no servidor HTTP.
+- A senha inicial do admin não é mais copiada para o log: fica só em
+  `/app/data/admin-inicial.txt` (0600) e é apagada quando a senha é definida.
+
+### Nginx Proxy Manager e produção
+
+- Proxy host de `spartanlive.bresley.win`: Cache Assets desligado,
+  `proxy_request_buffering off`, `proxy_send_timeout 3600s` e
+  `client_max_body_size 2m` somados ao buffering/timeout de HLS já existentes.
+- Confirmado o bloqueio público de `/api/mtx-auth` no NPM (403) e o healthcheck
+  `{"ok":true,"motor":true}`.
+- Documentado que o domínio do site está DNS-only (sem proxy Cloudflare) e que o
+  certificado Let's Encrypt já atende Force SSL/HTTP2/HSTS; `TRUSTED_PROXIES` é
+  necessário se o NPM mudar de host ou o domínio passar pela Cloudflare.
+
+### Atualizações
+
+- Site: Node `26.15.0` → `26.15.1`, hls.js → `1.7.5`.
+- MediaMTX: `1.21.4` → `1.23.0`.
+- Publicador: Python `3.12` → `3.14.11`; PySide6 `6.12.1`, NumPy `2.5.5`,
+  soxr `1.2.0`, Pillow `13.0.0`, PyInstaller `6.22.3`, PyAudioWPatch `0.2.12.9`,
+  FFmpeg estável `9.1` (SHA-256 `b9bbbb3a...4d658fd`). `build.ps1` prefere
+  `py -3.14` e o `.exe` novo foi publicado em `download/SpartanLive.exe`.
+- CI no GitHub Actions (Node 26 + Python 3.14), Dependabot e alertas de segurança
+  ativados; script `scripts/backup-data.sh` para backup do volume.
+- Testes: **140 do site** e **66 do programa**, mais os dois jobs do CI no GitHub.
+
 ## 17/12/2026 — Admin sem transmissão, Chaves OBS, modal de confirmação e títulos
 
 ### Admin e OBS
