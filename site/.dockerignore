@@ -6,5 +6,6 @@
 !rooms.mjs
 !settings.mjs
 !obs-sessions.mjs
+!rate-limit.mjs
 !public
 !public/**

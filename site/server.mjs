@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ import {
   loadUsers,
   normalizeUserName,
   publicUser,
-  publishAllowed as userCanPublish,
+  publishAllowedAsync as userCanPublish,
   redeemFirstAccess,
   resetUserPassword,
   revealUserObsKey,
@@ -34,7 +35,7 @@ import {
   setUserRooms,
   userInRoom,
   userStamp,
-  verifyUserLogin,
+  verifyUserLoginAsync,
 } from "./users.mjs";
 import {
   PRINCIPAL_ID,
@@ -61,6 +62,7 @@ import { cleanNick } from "./public/nick-tag.mjs";
 import { renderFirstAccessPage } from "./public/first-access.mjs";
 import { SETTING_KEYS, loadSettings, saveSettings } from "./settings.mjs";
 import { loadObsSessions, saveObsSessions } from "./obs-sessions.mjs";
+import { createFailureLimiter, createTokenBucketLimiter } from "./rate-limit.mjs";
 import {
   ACCESS_OWNER,
   ACCESS_PERM,
@@ -92,12 +94,38 @@ const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "download");
 const DOWNLOAD_FILE = "SpartanLive.exe";
+const CSP_BASE = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "media-src 'self' blob:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join("; ");
 const GUARD = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
-  "content-security-policy": "frame-ancestors 'none'",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "content-security-policy": CSP_BASE,
 };
+
+function guardWithNonce(nonce) {
+  return {
+    ...GUARD,
+    "content-security-policy": CSP_BASE.replace(
+      "script-src 'self'",
+      `script-src 'self' 'nonce-${nonce}'`,
+    ),
+  };
+}
 const DATA_DIR = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
 const PASSWORD_FILE = path.join(DATA_DIR, "password.json");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
@@ -109,7 +137,6 @@ const OBS_SESSIONS_FILE = path.join(DATA_DIR, "obs-sessions.json");
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
 const THUMB_MAX = 1_500_000;
 const thumbMiss = new Map();
-const fails = new Map();
 const stoppedUntil = new Map();
 const switchingUntil = new Map();
 const viewersByStream = new Map();
@@ -124,6 +151,32 @@ let obsSessionsLoaded = false;
 let usersCache = { key: "", store: null };
 let roomsCache = { key: "", store: null };
 let settingsCache = { key: "", store: null };
+
+function envNumber(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const loginIpLimiter = createFailureLimiter({ limit: 8, windowMs: 5 * 60_000, blockMs: 5 * 60_000 });
+const loginAccountLimiter = createFailureLimiter({ limit: 20, windowMs: 15 * 60_000, blockMs: 15 * 60_000 });
+const passwordIpLimiter = createFailureLimiter({ limit: 8, windowMs: 5 * 60_000, blockMs: 5 * 60_000 });
+const firstAccessIpLimiter = createFailureLimiter({ limit: 8, windowMs: 5 * 60_000, blockMs: 5 * 60_000 });
+const publisherIpLimiter = createFailureLimiter({ limit: 8, windowMs: 5 * 60_000, blockMs: 5 * 60_000 });
+const mtxPublishLimiter = createFailureLimiter({ limit: 20, windowMs: 60_000, blockMs: 60_000 });
+const abuseLimiter = createTokenBucketLimiter({
+  capacity: envNumber("ABUSE_BURST", 120),
+  refillPerSecond: envNumber("ABUSE_RATE_PER_SECOND", 2),
+});
+const hlsSessionLimiter = createTokenBucketLimiter({
+  capacity: envNumber("HLS_BURST", 240),
+  refillPerSecond: envNumber("HLS_RATE_PER_SECOND", 60),
+});
+const hlsIpLimiter = createTokenBucketLimiter({
+  capacity: envNumber("HLS_IP_BURST", 600),
+  refillPerSecond: envNumber("HLS_IP_RATE_PER_SECOND", 120),
+});
+const HLS_MAX_CONCURRENT = Math.floor(envNumber("HLS_MAX_CONCURRENT", 48));
+const hlsActive = new Map();
 
 function adminName() {
   return VIEWER_USER || "spartan";
@@ -143,18 +196,20 @@ function readUsersStore() {
   if (key && usersCache.key === key && usersCache.store) return usersCache.store;
   const loaded = loadUsers(USERS_FILE, { adminUser: adminName(), legacyFile: PASSWORD_FILE });
   if (loaded.initialPassword) {
-    // Só acontece na primeira subida de uma instalação nova. Fica no volume para o dono
-    // ler pelo container; o log serve de segunda via e nunca repete depois.
+    // Só acontece na primeira subida de uma instalação nova. A senha fica apenas
+    // no arquivo 0600 do volume, nunca no log do container.
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       fs.writeFileSync(ADMIN_FILE, loaded.initialPassword + "\n", { mode: 0o600 });
+      console.warn("Admin " + adminName() + " criado. Senha inicial em " + ADMIN_FILE + ". Troque no primeiro acesso.");
     } catch {
-      /* volume sem permissão: o log ainda mostra */
+      console.warn("Admin " + adminName() + " criado, mas não foi possível gravar " + ADMIN_FILE + ".");
     }
-    console.warn(
-      "Admin " + adminName() + " criado. Senha inicial: " + loaded.initialPassword +
-      " (também em " + ADMIN_FILE + "). Troque no primeiro acesso.",
-    );
+  } else {
+    const admin = findUser(loaded.store, adminName());
+    if (admin?.hash && !admin.mustChange) {
+      try { fs.rmSync(ADMIN_FILE, { force: true }); } catch { /* sem arquivo ou sem permissão */ }
+    }
   }
   usersCache = { key: usersFileKey(), store: loaded.store };
   return loaded.store;
@@ -335,17 +390,6 @@ export function sessionPasswordStamp(user = adminName()) {
   return found ? userStamp(found) : "";
 }
 
-// Memória de tentativas por IP: poda quem errou uma vez e nunca mais voltou.
-const FAILS_KEEP_MS = 10 * 60 * 1000;
-
-function pruneFails(now = Date.now()) {
-  if (fails.size <= 500) return;
-  for (const [ip, state] of fails) {
-    const last = Number(state?.at || 0);
-    if (now >= Number(state?.until || 0) && now - last > FAILS_KEEP_MS) fails.delete(ip);
-  }
-}
-
 // guest.json é lido em quase todo pedido. Guarda o último conteúdo e só relê quando o
 // arquivo muda (mtime + tamanho) — antes era um readFileSync por requisição.
 let guestFileCache = { key: "", raw: null };
@@ -432,6 +476,7 @@ function sessionFrom(req) {
 
 function sendGuestGone(res, reason = "") {
   const line = guestEndMessage(reason);
+  const nonce = crypto.randomBytes(16).toString("base64");
   const html = `<!DOCTYPE html>
 <meta charset="utf-8">
 <title>Spartan Live</title>
@@ -446,7 +491,7 @@ function sendGuestGone(res, reason = "") {
     <p>${line}</p>
   </div>
 </main>
-<script>
+<script nonce="${nonce}">
   const gifs = ${JSON.stringify(SAD_GIFS)};
   let i = 0;
   setInterval(() => {
@@ -457,7 +502,7 @@ function sendGuestGone(res, reason = "") {
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
-    ...GUARD,
+    ...guardWithNonce(nonce),
   });
   res.end(html);
 }
@@ -584,7 +629,7 @@ function resolveRoomInput(raw, store, fallbackPrincipal = true) {
   return findActiveRoomById(store, text) || findActiveRoomBySlug(store, text);
 }
 
-function publisherContext(body, name = "") {
+async function publisherContext(body, name = "") {
   const user = String(body.user || "");
   const password = String(body.password || "");
   if (!publishTargetOk(user, name) || !safeStreamName(name)) return null;
@@ -594,12 +639,26 @@ function publisherContext(body, name = "") {
   try {
     const users = readUsersStore();
     const account = findUser(users, normalizeUserName(user));
-    if (!account || !userCanPublish(users, account.user, password)) return null;
+    if (!account || !(await userCanPublish(users, account.user, password))) return null;
     if (account.role === ROLE_ADMIN || !userInRoom(account, room.id)) return null;
     return { account, room, nick: normalizeUserName(user), fullPath: streamPath(room, name) };
   } catch {
     return null;
   }
+}
+
+// Porta única das rotas de controle do transmissor: o limite é verificado antes
+// do scrypt e uma falha não derruba o bucket de outro IP.
+async function publisherAuth(req, res, body, name = "") {
+  const key = "pub:" + clientIp(req);
+  if (!rateGate(res, publisherIpLimiter.check(key))) return null;
+  const ctx = await publisherContext(body, name);
+  if (!ctx) {
+    publisherIpLimiter.fail(key);
+    sendJson(res, 401, { error: "nao autorizado" });
+    return null;
+  }
+  return ctx;
 }
 
 function requireRoom(session, room, res) {
@@ -846,49 +905,46 @@ function watcherKey(req, guest, kind = "", account = "") {
 // rede do container (é por ele que o nginx-proxy-manager chega) e o loopback.
 // Antes, qualquer 10/8 ou 172.16/12 valia — LAN, VPN e outros containers podiam
 // forjar o header, escapar do bloqueio por IP e inventar espectador.
-function ipv4ToInt(ip) {
-  const parts = String(ip).split(".");
-  if (parts.length !== 4) return null;
-  let value = 0;
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) return null;
-    const octet = Number(part);
-    if (octet > 255) return null;
-    value = value * 256 + octet;
-  }
-  return value;
-}
-
 function normalizeIp(raw) {
-  return String(raw || "").trim().replace(/^::ffff:/, "");
+  return String(raw || "").trim().replace(/^::ffff:/i, "");
 }
 
 export function makeTrustedProxies(spec = "", gateways = []) {
   const exact = new Set(["127.0.0.1", "::1"]);
-  const nets = [];
+  const block = new net.BlockList();
   const add = (text) => {
     const clean = normalizeIp(text);
     if (!clean) return;
     const slash = clean.indexOf("/");
+    const base = normalizeIp(slash < 0 ? clean : clean.slice(0, slash));
+    const family = net.isIP(base);
+    if (!family) return;
+    const type = family === 6 ? "ipv6" : "ipv4";
     if (slash < 0) {
-      exact.add(clean);
+      exact.add(base);
+      try { block.addAddress(base, type); } catch { /* endereço inválido */ }
       return;
     }
-    const base = ipv4ToInt(clean.slice(0, slash));
     const bits = Number(clean.slice(slash + 1));
-    if (base === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return;
-    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-    nets.push({ net: (base & mask) >>> 0, mask });
+    const maxBits = family === 6 ? 128 : 32;
+    if (!Number.isInteger(bits) || bits < 0 || bits > maxBits) return;
+    try { block.addSubnet(base, bits, type); } catch { /* CIDR inválido */ }
   };
-  for (const gateway of gateways || []) add(`${normalizeIp(gateway)}/32`);
+  const addHost = (gateway) => {
+    const clean = normalizeIp(gateway);
+    const family = net.isIP(clean);
+    if (!family) return;
+    add(`${clean}/${family === 6 ? 128 : 32}`);
+  };
+  for (const gateway of gateways || []) addHost(gateway);
   for (const part of String(spec).split(",")) add(part);
   return (ip) => {
     const clean = normalizeIp(ip);
     if (!clean) return false;
     if (exact.has(clean)) return true;
-    const value = ipv4ToInt(clean);
-    if (value === null) return false;
-    return nets.some((net) => ((value & net.mask) >>> 0) === net.net);
+    const family = net.isIP(clean);
+    if (!family) return false;
+    try { return block.check(clean, family === 6 ? "ipv6" : "ipv4"); } catch { return false; }
   };
 }
 
@@ -924,7 +980,7 @@ export function pickClientIp(remote, forwarded, trusted = TRUSTED_PROXIES) {
   const chain = String(forwarded || "")
     .split(",")
     .map(normalizeIp)
-    .filter((ip) => ip.length > 0 && ip.length <= 45);
+    .filter((ip) => ip.length > 0 && ip.length <= 45 && net.isIP(ip) > 0);
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     if (!trusted(chain[i])) return chain[i];
   }
@@ -942,11 +998,27 @@ function sendJson(res, status, body, extraHeaders = {}) {
   res.end(payload);
 }
 
+function rateGate(res, gate, message = "Muitas tentativas. Espera um pouco.") {
+  if (gate.allowed) return true;
+  sendJson(res, 429, { error: message }, { "retry-after": String(gate.retryAfter || 1) });
+  return false;
+}
+
+function abuseGate(req, res, scope, message = "Muitas requisicoes. Espera um pouco.") {
+  return rateGate(res, abuseLimiter.take(`abuse:${scope}:${clientIp(req)}`), message);
+}
+
+function isHttpsRequest(req) {
+  if (req.socket.encrypted) return true;
+  if (!trustedProxy(req.socket.remoteAddress)) return false;
+  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  return proto === "https";
+}
+
 function cookieHeader(token, req, clear = false, maxAgeSeconds = SESSION_MS / 1000) {
   // x-forwarded-proto só vale quando quem falou é o proxy: um cliente direto
   // marcando "https" só conseguiria um cookie Secure que ele mesmo não devolve.
-  const https = req.socket.encrypted
-    || (trustedProxy(req.socket.remoteAddress) && req.headers["x-forwarded-proto"] === "https");
+  const https = isHttpsRequest(req);
   const parts = [
     `${COOKIE}=${clear ? "" : encodeURIComponent(token)}`,
     "Path=/",
@@ -963,6 +1035,12 @@ function mtxAuthorization() {
 }
 
 async function readJson(req) {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > 2048) {
+    const error = new Error("payload grande demais");
+    error.status = 413;
+    throw error;
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -975,49 +1053,50 @@ async function readJson(req) {
     chunks.push(chunk);
   }
   if (chunks.length === 0) return {};
+  let parsed;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     const error = new Error("json invalido");
     error.status = 400;
     throw error;
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const error = new Error("json invalido");
+    error.status = 400;
+    throw error;
+  }
+  return parsed;
 }
 
 async function handleLogin(req, res) {
   const ip = clientIp(req);
-  pruneFails();
-  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
-    return;
-  }
+  const ipKey = "login-ip:" + ip;
+  if (!rateGate(res, loginIpLimiter.check(ipKey))) return;
 
   const body = await readJson(req);
   const store = readUsersStore();
   // O nome pode vir com maiúscula; a conta é sempre minúscula.
-  const attempt = verifyUserLogin(store, normalizeUserName(body.user || ""), body.password || "");
+  const userName = normalizeUserName(body.user || "");
+  const accountKey = "login-account:" + userName;
+  if (userName && !rateGate(res, loginAccountLimiter.check(accountKey))) return;
+  const attempt = await verifyUserLoginAsync(store, userName, body.password || "");
   if (!attempt.ok) {
-    state.count += 1;
-    if (state.count >= 8) {
-      state.until = Date.now() + 5 * 60 * 1000;
-      state.count = 0;
-    }
-    fails.set(ip, state);
+    loginIpLimiter.fail(ipKey);
+    if (userName) loginAccountLimiter.fail(accountKey);
     // A mesma resposta para nome inexistente, conta sem senha e senha errada.
     sendJson(res, 401, { error: "Nome ou senha não confere." });
     return;
   }
 
   writeUsersStore(store);
-  fails.delete(ip);
+  if (userName) loginAccountLimiter.clear(accountKey);
   const roomsStore = readRoomsStore();
   const sessionLike = { u: attempt.user.user, role: attempt.user.role };
   const rooms = roomsForSession(sessionLike, roomsStore);
   const explicitRoom = body.room ? resolveRoomInput(body.room, roomsStore, false) : null;
   const roomAllowed = body.room ? Boolean(explicitRoom && roomAllows(sessionLike, explicitRoom)) : true;
-  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
+  const rtmpsHost = resolvedRtmpsHost(req, ip);
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
@@ -1277,11 +1356,8 @@ async function handleThumb(req, res) {
   const password = String(req.headers["x-spartan-password"] || "");
   const name = String(req.headers["x-spartan-name"] || "");
   const room = String(req.headers["x-spartan-room"] || "");
-  const ctx = publisherContext({ user, password, room }, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = await publisherAuth(req, res, { user, password, room }, name);
+  if (!ctx) return;
   const mark = stoppedUntil.get(ctx.fullPath);
   const until = typeof mark === "number" ? mark : mark?.until;
   if (until && until > Date.now()) {
@@ -1299,11 +1375,8 @@ async function handleThumb(req, res) {
 async function handleStop(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = await publisherAuth(req, res, body, name);
+  if (!ctx) return;
   const at = Date.now();
   stoppedUntil.set(ctx.fullPath, { at, until: at + 2 * 60 * 1000 });
   deleteThumb(ctx.fullPath);
@@ -1337,11 +1410,8 @@ export function collectSwitchKinds(marks) {
 async function handleSwitch(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = await publisherAuth(req, res, body, name);
+  if (!ctx) return;
   const at = Date.now();
   const kind = body.kind === "quality" ? "quality" : "screen";
   switchingUntil.set(ctx.fullPath, { at, until: at + 20000, kind });
@@ -1351,11 +1421,8 @@ async function handleSwitch(req, res) {
 async function handleClaim(req, res) {
   const body = await readJson(req);
   const name = String(body.name || "");
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
+  const ctx = await publisherAuth(req, res, body, name);
+  if (!ctx) return;
   stoppedUntil.delete(ctx.fullPath);
   await kickPath(ctx.fullPath);
   sendJson(res, 200, { ok: true });
@@ -1368,13 +1435,8 @@ async function handlePassword(req, res) {
     return;
   }
   const ip = clientIp(req);
-  pruneFails();
-  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
-    return;
-  }
+  const ipKey = "password-ip:" + ip;
+  if (!rateGate(res, passwordIpLimiter.check(ipKey))) return;
   const body = await readJson(req);
   const current = String(body.current || "");
   const next = String(body.next || "");
@@ -1385,13 +1447,8 @@ async function handlePassword(req, res) {
     sendJson(res, 401, { error: "sem sessao" });
     return;
   }
-  if (!verifyUserLogin(store, user.user, current).ok) {
-    state.count += 1;
-    if (state.count >= 8) {
-      state.until = Date.now() + 5 * 60 * 1000;
-      state.count = 0;
-    }
-    fails.set(ip, state);
+  if (!(await verifyUserLoginAsync(store, user.user, current)).ok) {
+    passwordIpLimiter.fail(ipKey);
     sendJson(res, 401, { error: "A senha atual não confere." });
     return;
   }
@@ -1408,13 +1465,17 @@ async function handlePassword(req, res) {
     sendJson(res, 400, { error: "Escolhe uma senha diferente da atual." });
     return;
   }
-  fails.delete(ip);
   const saved = setUserPassword(store, user.user, next);
   if (saved.error) {
     sendJson(res, saved.status || 400, { error: saved.error });
     return;
   }
   writeUsersStore(store);
+  // A nova senha do admin já está persistida: a cópia inicial em texto puro não
+  // precisa mais existir.
+  if (saved.user.user === adminName()) {
+    try { fs.rmSync(ADMIN_FILE, { force: true }); } catch { /* sem arquivo/permissão */ }
+  }
   // A senha mudou: quem trocou recebe um cookie novo na hora e os outros aparelhos
   // caem no login (o cookie deles tem a marca da senha antiga).
   sendJson(res, 200, { ok: true }, {
@@ -1444,13 +1505,8 @@ async function handleFirstAccessInfo(req, res, url) {
 
 async function handleFirstAccessSet(req, res) {
   const ip = clientIp(req);
-  pruneFails();
-  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
-    return;
-  }
+  const ipKey = "first-access-ip:" + ip;
+  if (!rateGate(res, firstAccessIpLimiter.check(ipKey))) return;
   const body = await readJson(req);
   const token = firstAccessToken(body.t);
   const password = String(body.password || "");
@@ -1462,17 +1518,11 @@ async function handleFirstAccessSet(req, res) {
   const store = readUsersStore();
   const redeemed = redeemFirstAccess(store, token, password);
   if (redeemed.error) {
-    state.count += 1;
-    if (state.count >= 8) {
-      state.until = Date.now() + 5 * 60 * 1000;
-      state.count = 0;
-    }
-    fails.set(ip, state);
+    firstAccessIpLimiter.fail(ipKey);
     sendJson(res, redeemed.status || 400, { error: redeemed.error });
     return;
   }
   writeUsersStore(store);
-  fails.delete(ip);
   sendJson(res, 200, { ok: true, user: redeemed.user.user, role: redeemed.user.role }, {
     "set-cookie": cookieHeader(
       signSession(redeemed.user.user, Date.now(), { role: redeemed.user.role, pv: userStamp(redeemed.user) }),
@@ -1753,31 +1803,15 @@ function verifyPublishToken(raw, now = Date.now()) {
 
 async function handlePublishToken(req, res) {
   const ip = clientIp(req);
-  pruneFails();
-  const state = fails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "Espera um pouco e tenta de novo." });
-    return;
-  }
   const body = await readJson(req);
   const name = normalizeUserName(body.user);
-  const ctx = publisherContext(body, name);
-  if (!ctx) {
-    state.count += 1;
-    if (state.count >= 8) {
-      state.until = Date.now() + 5 * 60 * 1000;
-      state.count = 0;
-    }
-    fails.set(ip, state);
-    sendJson(res, 401, { error: "nao autorizado" });
-    return;
-  }
-  fails.delete(ip);
+  const ctx = await publisherAuth(req, res, body, name);
+  if (!ctx) return;
   const made = signPublishToken(ctx.account, ctx.room);
   // Quem está na LAN publica por RTMP local com o token; quem vem de fora
-  // recebe o host RTMPS. Assim o PC de casa funciona mesmo sem hairpin.
-  const rtmpsHost = isPrivateClientAddress(ip) ? "" : String(process.env.RTMPS_HOST || "").trim();
+  // recebe o host RTMPS. Acesso pelo domínio público via Split DNS também
+  // recebe RTMPS, para não cair no RTMP sem TLS.
+  const rtmpsHost = resolvedRtmpsHost(req, ip);
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
   sendJson(res, 200, {
     ok: true,
@@ -1791,8 +1825,6 @@ async function handlePublishToken(req, res) {
 
 // --- autorização do motor (authMethod: http) -------------------------------
 
-const mtxFails = new Map();
-
 function mtxSecretOk(given) {
   if (!MTX_AUTH_SECRET) return false;
   const a = crypto.createHash("sha256").update(String(given || "")).digest();
@@ -1805,11 +1837,12 @@ async function handleMtxAuth(req, res, url) {
     sendJson(res, 503, { error: "auth do motor não configurada" });
     return;
   }
-  const ip = clientIp(req);
-  const state = mtxFails.get(ip) || { count: 0, until: 0, at: 0 };
-  state.at = Date.now();
-  if (Date.now() < state.until) {
-    sendJson(res, 429, { error: "muitas tentativas" });
+  const directIp = normalizeIp(req.socket.remoteAddress) || "local";
+  // O MediaMTX fala direto com o container do site, sem proxy HTTP. Se veio
+  // X-Forwarded-For (ex.: alguém tentando usar o NPM) ou de endereço público,
+  // não é o motor: recusa antes de qualquer trabalho ou contagem.
+  if (req.headers["x-forwarded-for"] || !isPrivateClientAddress(directIp)) {
+    sendJson(res, 403, { error: "origem nao permitida" });
     return;
   }
   if (!mtxSecretOk(url.searchParams.get("secret"))) {
@@ -1826,6 +1859,10 @@ async function handleMtxAuth(req, res, url) {
   let publishedPath = "";
   let publishedObs = null;
   let authUser = user;
+  const publishIpRaw = normalizeIp(body.ip);
+  const publishIp = net.isIP(publishIpRaw) ? publishIpRaw : "unknown";
+  const publishFailKey = "mtx-publish:" + publishIp;
+  if (action === "publish" && !rateGate(res, mtxPublishLimiter.check(publishFailKey))) return;
 
   if (action === "publish") {
     // Primeiro tenta a chave de OBS (token na query) e, se não for, o token curto
@@ -1868,7 +1905,7 @@ async function handleMtxAuth(req, res, url) {
               && account.role !== ROLE_ADMIN
               && publishTargetOk(user, parsed.nick)
               && userInRoom(account, parsed.room.id)
-              && userCanPublish(users, account.user, password),
+              && await userCanPublish(users, account.user, password),
             );
             if (allowed) authUser = account.user;
           }
@@ -1884,16 +1921,13 @@ async function handleMtxAuth(req, res, url) {
   }
 
   if (!allowed) {
-    state.count += 1;
-    if (state.count >= 20) {
-      state.until = Date.now() + 60 * 1000;
-      state.count = 0;
-    }
-    mtxFails.set(ip, state);
+    // Só falha de PUBLICAÇÃO conta no limite, e a chave é o IP de quem tentou
+    // publicar (body.ip), nunca o IP do container do motor. Falha de read/api
+    // não pode derrubar HLS/streams de ninguém.
+    if (action === "publish") mtxPublishLimiter.fail(publishFailKey);
     sendJson(res, 401, { error: "nao autorizado" });
     return;
   }
-  mtxFails.delete(ip);
   if (action === "publish" && publishedPath) {
     ensureObsSessionsLoaded();
     const had = obsSessions.has(publishedPath);
@@ -1909,13 +1943,25 @@ async function handleMtxAuth(req, res, url) {
 }
 
 function obsRequestHost(req) {
-  const raw = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  const forwarded = String(req.headers["x-forwarded-host"] || "");
+  const source = trustedProxy(req.socket.remoteAddress) && forwarded ? forwarded : String(req.headers.host || "");
+  const raw = source.split(",")[0].trim();
   return raw.replace(/:\d+$/, "");
 }
 
 function obsHostIsPrivate(host) {
-  const text = String(host || "").toLowerCase();
+  const text = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
   return !text || text === "localhost" || !text.includes(".") || isPrivateClientAddress(text);
+}
+
+function resolvedRtmpsHost(req, ip) {
+  const configured = String(process.env.RTMPS_HOST || "").trim();
+  if (!configured) return "";
+  if (!isPrivateClientAddress(ip)) return configured;
+  // Na LAN, acesso pelo IP privado usa RTMP local; acesso pelo domínio público
+  // (hosts/split DNS) recebe RTMPS para não cair em texto puro.
+  const host = obsRequestHost(req);
+  return host && !obsHostIsPrivate(host) ? configured : "";
 }
 
 function obsPresetEntries(room, account, key, scheme, host, port) {
@@ -2096,6 +2142,8 @@ async function handleObs(req, res, pathname) {
   const rooms = roomsForSession(session, roomsStore);
   const host = obsRequestHost(req);
   const rtmpsHost = String(process.env.RTMPS_HOST || "").trim() || (obsHostIsPrivate(host) ? "" : host);
+  // O host efetivo vem de Host/X-Forwarded-Host confiável; o IP privado não
+  // impede o domínio público via Split DNS de receber RTMPS.
   const rtmpsPort = Number(process.env.RTMPS_PORT) || 1936;
 
   if (req.method === "GET" && pathname === "/api/obs") {
@@ -2253,12 +2301,14 @@ async function handle(req, res) {
   }
 
   if (req.method === "GET" && pathname === "/health") {
+    if (!abuseGate(req, res, "health")) return;
     sendJson(res, 200, { ok: true, motor: await motorIsUp() });
     return;
   }
 
   // Link de primeiro acesso: página própria, sem cookie e sem depender do app.js.
   if (req.method === "GET" && pathname.startsWith(FIRST_ACCESS_PAGE)) {
+    if (!abuseGate(req, res, "first-access-page")) return;
     const token = firstAccessToken(pathname.slice(FIRST_ACCESS_PAGE.length));
     const account = token ? findFirstAccess(readUsersStore(), token) : null;
     if (!account) {
@@ -2275,12 +2325,13 @@ async function handle(req, res) {
 <p>Esse link de primeiro acesso já foi usado ou venceu.<br>Peça um novo link ao admin.</p>`);
       return;
     }
+    const nonce = crypto.randomBytes(16).toString("base64");
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      ...GUARD,
+      ...guardWithNonce(nonce),
     });
-    res.end(renderFirstAccessPage(account.user, token));
+    res.end(renderFirstAccessPage(account.user, token, nonce));
     return;
   }
 
@@ -2296,6 +2347,7 @@ async function handle(req, res) {
 
   if (pathname === "/api/first-access") {
     if (req.method === "GET") {
+      if (!abuseGate(req, res, "first-access-info")) return;
       await handleFirstAccessInfo(req, res, url);
       return;
     }
@@ -2374,11 +2426,8 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/viewers") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    const ctx = publisherContext(body, name);
-    if (!ctx) {
-      sendJson(res, 401, { error: "nao autorizado" });
-      return;
-    }
+    const ctx = await publisherAuth(req, res, body, name);
+    if (!ctx) return;
     sendJson(res, 200, {
       ok: true,
       viewers: countViewers(viewersByStream, ctx.fullPath),
@@ -2392,11 +2441,8 @@ async function handle(req, res) {
   if (req.method === "POST" && pathname === "/api/share") {
     const body = await readJson(req);
     const name = String(body.name || "");
-    const ctx = publisherContext(body, name);
-    if (!ctx) {
-      sendJson(res, 401, { error: "nao autorizado" });
-      return;
-    }
+    const ctx = await publisherAuth(req, res, body, name);
+    if (!ctx) return;
     // accessId 2 = temporário; accessId 3 = permanente
     const allowTemp = pickShareFlag(body, ["allowTemp", "guestsTemp", "temporary", "temp", "guests"]);
     const allowPerm = pickShareFlag(body, ["allowPerm", "guestsPerm", "permanent", "perm"]);
@@ -2418,6 +2464,7 @@ async function handle(req, res) {
   }
 
   if (req.method === "GET" && pathname.startsWith("/v/")) {
+    if (!abuseGate(req, res, "guest-link")) return;
     const id = pathname.slice("/v/".length);
     const found = /^[\w-]{16,64}$/.test(id) ? findGuestInvite(loadGuestStore(), id) : null;
     if (!found) {
@@ -2726,6 +2773,15 @@ async function handle(req, res) {
   }
 
   if (req.method === "GET" && routePath.startsWith("/hls/")) {
+    const ip = clientIp(req);
+    if (!session) {
+      if (!abuseGate(req, res, "hls-anon")) return;
+    } else {
+      const identity = guest ? `g:${session.gid}` : `u:${session.u}`;
+      const sessionKey = `hls:${identity}:${ip}`;
+      if (!rateGate(res, hlsIpLimiter.take(`hls-ip:${ip}`), "Muitas requisicoes de video. Espera um pouco.")) return;
+      if (!rateGate(res, hlsSessionLimiter.take(sessionKey), "Muitas requisicoes de video. Espera um pouco.")) return;
+    }
     if (needsLogin() || ownerLocked()) return;
     if (!requireRoom(session, room, res)) return;
     const pieces = routePath.split("/").filter(Boolean);
@@ -2740,6 +2796,19 @@ async function handle(req, res) {
       sendJson(res, 404, { error: "live indisponivel" });
       return;
     }
+    const identity = guest ? `g:${session.gid}` : `u:${session.u}`;
+    const activeKey = `hls-active:${identity}:${ip}`;
+    const active = hlsActive.get(activeKey) || 0;
+    if (active >= HLS_MAX_CONCURRENT) {
+      sendJson(res, 429, { error: "Muitas conexoes de video. Espera um pouco." }, { "retry-after": "1" });
+      return;
+    }
+    hlsActive.set(activeKey, active + 1);
+    res.once("close", () => {
+      const left = (hlsActive.get(activeKey) || 1) - 1;
+      if (left <= 0) hlsActive.delete(activeKey);
+      else hlsActive.set(activeKey, left);
+    });
     await proxyHls(req, res, fullPath, rest, safeHlsSearch(url.search));
     return;
   }
@@ -2831,6 +2900,7 @@ async function handle(req, res) {
 }
 
 export function onRequest(req, res) {
+  if (isHttpsRequest(req)) res.setHeader("strict-transport-security", "max-age=15552000");
   handle(req, res).catch((error) => {
     const offline = error?.cause?.code === "ECONNREFUSED" || error?.message === "fetch failed";
     const status = error.status || (offline ? 502 : 500);
@@ -2849,8 +2919,15 @@ if (isMain) {
     console.error("Faltam variaveis de ambiente do site.");
     process.exit(1);
   }
+  if (SESSION_SECRET.length < 32 || (MTX_AUTH_SECRET && MTX_AUTH_SECRET.length < 32)) {
+    console.error("SESSION_SECRET e MTX_AUTH_SECRET precisam ter ao menos 32 caracteres.");
+    process.exit(1);
+  }
   const server = http.createServer(onRequest);
   server.requestTimeout = 120000;
+  server.headersTimeout = 15000;
+  server.keepAliveTimeout = 5000;
+  server.maxHeadersCount = 100;
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`spartan-live-site na porta ${PORT}`);
   });

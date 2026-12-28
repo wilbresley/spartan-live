@@ -10,9 +10,10 @@ function escapeHtml(text) {
   }[ch]));
 }
 
-export function renderFirstAccessPage(user, token) {
+export function renderFirstAccessPage(user, token, nonce = "") {
   const name = escapeHtml(user);
   const key = escapeHtml(token);
+  const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";
   return `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,7 +46,7 @@ export function renderFirstAccessPage(user, token) {
     <button id="enviar" type="submit">Salvar e entrar</button>
   </form>
 </main>
-<script>
+<script${nonceAttr}>
   const token = ${JSON.stringify(key)};
   const form = document.getElementById("form");
   const erro = document.getElementById("erro");

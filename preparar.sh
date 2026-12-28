@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+umask 077
 cd "$(dirname "$0")"
 
 if ! command -v openssl >/dev/null 2>&1; then
@@ -43,9 +44,9 @@ EOF
   cp motor/mediamtx.yml.example motor/mediamtx.yml
   echo "Criei .env e motor/mediamtx.yml"
   echo "Admin da página: ${viewer_user}"
-  echo "A senha inicial dele é sorteada na primeira subida do site e aparece uma vez:"
-  echo "  docker compose logs spartan-live-site | grep 'Senha inicial'"
-  echo "  (ou: docker exec spartan-live-site cat /app/data/admin-inicial.txt)"
+  echo "A senha inicial dele é sorteada na primeira subida do site e fica só no arquivo 0600 do volume:"
+  echo "  docker exec spartan-live-site cat /app/data/admin-inicial.txt"
+  echo "O arquivo é apagado quando a senha do admin é definida."
   echo "Cada pessoa que for transmitir ganha uma conta própria em Pessoas → Contas de acesso, no site."
   echo "Esqueceu a senha do admin? ./admin-reset.sh link ${viewer_user}"
   echo "Com SITE_URL preenchido no .env, o ./admin-reset.sh imprime a mensagem pronta pra mandar no WhatsApp."

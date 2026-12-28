@@ -1,7 +1,7 @@
-FROM node:26-alpine
+FROM node:26.15.1-alpine
 
 WORKDIR /app
-COPY server.mjs password.mjs users.mjs admin-cli.mjs rooms.mjs settings.mjs obs-sessions.mjs ./
+COPY server.mjs password.mjs users.mjs admin-cli.mjs rooms.mjs settings.mjs obs-sessions.mjs rate-limit.mjs ./
 COPY public ./public
 RUN mkdir -p /app/data && chown -R node:node /app/data
 

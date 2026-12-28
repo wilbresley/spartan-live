@@ -10,6 +10,7 @@ publisher/*.spec
 site/node_modules/
 site/data/
 download/
+backups/
 .vscode/
 NOTAS-futuro.md
 .kilo/plans/

@@ -5,7 +5,14 @@ if (-not (Test-Path "publish.json")) {
   Copy-Item "publish.json.example" "publish.json"
   Write-Host "Criei publish.json a partir do publish.json.example (host em branco, porta 1935)."
 }
-python -m pip install --user -r requirements.txt
+$PyExe = "python"
+try {
+  $candidate = & py -3.14 -c "import sys; print(sys.executable)" 2>$null
+  if ($LASTEXITCODE -eq 0 -and $candidate) { $PyExe = "$candidate".Trim() }
+} catch { }
+if (-not (Test-Path $PyExe) -and $PyExe -ne "python") { $PyExe = "python" }
+& $PyExe -c "import sys; print('Python do build:', sys.version.split()[0])"
+& $PyExe -m pip install --user -r requirements.txt
 $extra = @(
   "--exclude-module", "tkinter",
   "--exclude-module", "PySide6.QtQml",
@@ -23,8 +30,10 @@ if (Test-Path "ffmpeg\LICENSE.txt") {
   $extra += "--add-data"
   $extra += "ffmpeg\LICENSE.txt;."
 }
-python -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
-python stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
+& $PyExe -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou." }
+& $PyExe stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
+if ($LASTEXITCODE -ne 0) { throw "stamp_icon falhou." }
 
 Write-Host "Pronto: dist\SpartanLive.exe"
 

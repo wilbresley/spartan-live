@@ -30,7 +30,7 @@ O atraso esperado na rede local é de cerca de 5 segundos. O servidor retém 120
 
 | Serviço | Função |
 | --- | --- |
-| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.21.4. Recebe RTMPS na 1936 (e RTMP na 1935 durante a transição) e gera LL-HLS. |
+| `spartan-live-motor` | [MediaMTX](https://github.com/bluenviron/mediamtx) 1.23.0. Recebe RTMPS na 1936 (e RTMP na 1935 durante a transição) e gera LL-HLS. |
 | `spartan-live-site` | Login, proxy do HLS e a página. Escuta 8097 no host e 8080 no container. |
 | `publisher` | Programa Windows. O arquivo único é `SpartanLive.exe`. |
 
@@ -40,8 +40,8 @@ O fluxo é: captura da tela, codificação H.264, MPEG-TS local, mux com AAC e e
 
 - Debian ou Ubuntu, com Docker e o plugin `docker compose`.
 - Windows 10 ou 11, 64 bits, para gerar e rodar o programa.
-- Python 3.12 na máquina que gera o executável (NumPy 2.x, PySide6 6.12).
-- Imagem do site: Node 26 Alpine. Player HLS: hls.js 1.7.x em `site/public/hls.min.js`.
+- Python 3.14.11 na máquina que gera o executável (NumPy 2.5.5, PySide6 6.12.1, soxr 1.2.0, FFmpeg 9.1 fixado com SHA-256).
+- Imagem do site: Node 26.15.1 Alpine. Player HLS: hls.js 1.7.5 em `site/public/hls.min.js`.
 
 ## Servidor
 
@@ -62,7 +62,7 @@ chmod +x *.sh
 
 `instalar.sh` confere o Docker, executa `preparar.sh` e sobe os containers. `preparar.sh` cria, se ainda não existirem, `.env`, `motor/mediamtx.yml` e `publisher/publish.json`, com senhas novas: a do motor, a de leitura do site e o segredo que o motor manda para o site (`authMethod: http`). O segredo fica só no `.env`: o `docker-compose.yml` o repassa ao motor como `MTX_AUTHHTTPADDRESS`, e o `motor/mediamtx.yml` guarda apenas `authHTTPAddress` vazio. Esses três arquivos ficam fora do git.
 
-Na instalação nova o admin da página é `spartan`, com senha sorteada na primeira subida e mostrada uma vez (`docker compose logs spartan-live-site | grep 'Senha inicial'`). O site exige a troca antes de assistir. As contas ficam em `users.json`, no volume `spartan-viewer`.
+Na instalação nova o admin da página é `spartan`, com senha sorteada na primeira subida e gravada somente em `/app/data/admin-inicial.txt` (permissão `0600`, sem cópia no log). Leia com `docker exec spartan-live-site cat /app/data/admin-inicial.txt`; o arquivo é apagado quando a senha é definida. O site exige a troca antes de assistir. As contas ficam em `users.json`, no volume `spartan-viewer`.
 
 ```sh
 ./subir.sh
@@ -124,14 +124,18 @@ Studio na seção [OBS Studio](#obs-studio).
 Na pasta do projeto, no PowerShell:
 
 ```powershell
-winget install --id Python.Python.3.12 -e
+winget install --id Python.Python.3.14 -e
 New-Item -ItemType Directory -Force publisher\ffmpeg | Out-Null
-Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile "$env:TEMP\ffmpeg-gpl.zip"
-Expand-Archive -Force "$env:TEMP\ffmpeg-gpl.zip" "$env:TEMP\ffmpeg-gpl"
-Copy-Item "$env:TEMP\ffmpeg-gpl\ffmpeg-master-latest-win64-gpl\bin\ffmpeg.exe" publisher\ffmpeg\ffmpeg.exe
+Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "$env:TEMP\ffmpeg-9.1.zip"
+Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256" -OutFile "$env:TEMP\ffmpeg-9.1.zip.sha256"
+# Confira o SHA-256 publicado antes de extrair (o hash fixado desta build fica registrado no inventário).
+Expand-Archive -Force "$env:TEMP\ffmpeg-9.1.zip" "$env:TEMP\ffmpeg-9.1"
+Copy-Item "$env:TEMP\ffmpeg-9.1\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe" publisher\ffmpeg\ffmpeg.exe
 cd publisher
 .\build.ps1
 ```
+
+O build usa **FFmpeg 9.1** estável (não o `master`), `PySide6 6.12.1`, `NumPy 2.5.5`, `soxr 1.2.0`, `PyAudioWPatch 0.2.12.9`, `PyInstaller 6.22.3` e `Pillow 13.0.0` (só para gravar o ícone). A build do FFmpeg 9.1 essentials usada em 28/12/2026 tem SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`; para atualizar, troque a URL e o hash de forma consciente, nunca `latest`.
 
 `build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive`, espera ele sair e tenta a cópia por alguns segundos; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
 
@@ -204,13 +208,16 @@ Quem assiste de fora usa o domínio na 443. O proxy precisa disto. Sem `proxy_bu
 proxy_pass http://192.168.1.10:8097;
 proxy_http_version 1.1;
 proxy_buffering off;
+proxy_request_buffering off;
 proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+client_max_body_size 2m;
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
-Troque `192.168.1.10` pelo IP do host na rede local. Dentro de um container, `127.0.0.1` é o próprio container. No Nginx Proxy Manager, `proxy_buffering off` e `proxy_read_timeout 3600s` vão na configuração avançada do domínio.
+Troque `192.168.1.10` pelo IP do host na rede local. Dentro de um container, `127.0.0.1` é o próprio container. No Nginx Proxy Manager, esses comandos vão na configuração avançada do domínio; mantenha **Cache Assets desligado** nesse proxy host, senão `app.js`/`hls.min.js` podem ficar em cache por 30 minutos após uma atualização. O bloqueio público de `/api/mtx-auth` deve existir no NPM (no domínio do site ou no custom `server_proxy.conf`); o motor continua chamando o site por dentro do Docker. O `X-Forwarded-For` precisa usar `$proxy_add_x_forwarded_for` e o site confia no IP de origem do NPM (gateway padrão do Docker ou `TRUSTED_PROXIES`).
 
 O proxy laranja do Cloudflare encaminha HTTP e HTTPS. RTMPS vai no DNS direto, sem esse proxy, com a TCP 1936 encaminhada no roteador. Se um dia o DNS virar laranja, use um subdomínio DNS-only só para o RTMPS.
 
@@ -442,7 +449,11 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 
 ## Segurança
 
-A senha de cada conta é scrypt, com sal próprio, em `users.json`. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure. Oito senhas erradas no mesmo IP bloqueiam esse IP por 5 minutos.
+A senha de cada conta é scrypt, com sal próprio, em `users.json`; nas rotas HTTP o cálculo roda de forma assíncrona e conta inexistente paga o mesmo custo, para não congelar o event loop nem vazar nomes por tempo. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure.
+
+O rate limit é separado por finalidade e **nunca usa o IP do container do motor/site como chave**: login tem 8 falhas/5 min por IP e 20 falhas/15 min por conta; as rotas do publicador têm 8 falhas/5 min por IP; `/api/mtx-auth` só conta falhas de `publish` por `body.ip` (20/min) e nunca bloqueia `read`/`api` do MediaMTX; o HLS tem token bucket configurável por sessão/IP (`HLS_RATE_PER_SECOND`, `HLS_BURST`, `HLS_IP_RATE_PER_SECOND`, `HLS_IP_BURST`, `HLS_MAX_CONCURRENT`). Requisições públicas/convites e HLS sem sessão têm bucket de abuso próprio. Todos os 429 enviam `Retry-After`.
+
+`TRUSTED_PROXIES` aceita IPv4 e IPv6/CIDR separados por vírgula. O gateway do Docker e o loopback já são confiáveis; se o NPM estiver em outro host, liste o IP dele, e se o domínio do site passar pela Cloudflare, liste também os ranges oficiais IPv4 e IPv6 da Cloudflare. Sem isso, todos os visitantes atrás do proxy viram o mesmo IP e um bloqueio pode atingir gente inocente.
 
 A chave OBS é sorteada com 32 bytes, fica em `users.json` como hash SHA-256 para
 autenticar e também criptografada para o dono poder usar **Visualizar**. Ela não é a
@@ -457,7 +468,9 @@ Para transmitir de fora, use RTMPS. O `.exe` novo recebe do login um token curto
 
 O HLS e a lista exigem sessão de uma conta com senha. Publicar, parar, trocar de tela, enviar a miniatura e o compartilhamento com convidados exigem a conta de quem transmite, e o caminho publicado tem que ser `<sala>/<conta>` (ou `<conta>` na principal). A publicação por OBS usa a chave de ingestão da conta, conferida em `/api/mtx-auth`; ela não substitui a sessão de quem assiste. A credencial única antiga (`PUBLISH_USER` / `PUBLISH_PASSWORD`) não existe mais. O `.exe` novo usa um token curto de publicação (a senha não vai no `ffmpeg`); o `.exe` antigo com conta ainda publica por RTMP 1935 enquanto essa porta estiver aberta. O nome da live só aceita o mesmo conjunto do apelido. O visitante do link usa o mesmo cookie, com o prazo do convite ou longo no permanente, e não troca a senha nem baixa o programa. Os convites ficam em `guest.json`, no volume `spartan-viewer`, por sala, com temporário e permanente separados. Em cada pedido o servidor confere o código do cookie contra esse arquivo (acesso 2 ou 3) e aplica a caixa correspondente do programa. A limpeza das miniaturas usa todas as lives ativas, não só as que o convidado pode ver, para um visitante sem permissão não apagar a foto dos outros.
 
-Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
+Ficam fora do git: `.env`, `motor/mediamtx.yml`, `publisher/publish.json`, `publisher/dist/`, `publisher/ffmpeg/`, `publisher/build/`, `download/`, `backups/`, `.vscode/` e o `NOTAS-futuro.md` (anotações locais, quando existir).
+
+Para backup dos dados do volume (contas, salas, convites, OBS e configurações), rode `./scripts/backup-data.sh [pasta-de-destino]`; o arquivo sai com permissão `600`. Para restaurar, pare o site, extraia o `.tar.gz` e copie o conteúdo de `data/` para o volume `spartan-live_spartan-viewer`, depois suba o site de novo. Guarde cópias fora do servidor.
 
 ## Testes
 
@@ -471,6 +484,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **131 testes do site** e **66 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **140 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

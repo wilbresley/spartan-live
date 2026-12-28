@@ -82,10 +82,11 @@ chmod +x *.sh
 ```
 
 O endereço local sai no final: `http://IP-DA-MAQUINA:8097`. Na instalação nova, o admin
-é `spartan` e a senha inicial aparece uma vez no log:
+é `spartan` e a senha inicial fica em um arquivo `0600` no volume, apagado quando a
+senha é definida:
 
 ```sh
-docker compose logs spartan-live-site | grep 'Senha inicial'
+docker exec spartan-live-site cat /app/data/admin-inicial.txt
 ```
 
 Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, siga a

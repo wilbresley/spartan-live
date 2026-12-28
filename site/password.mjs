@@ -16,16 +16,49 @@ export function hashPassword(plain, salt = crypto.randomBytes(16)) {
   };
 }
 
+function scryptAsync(plain, salt, length, params) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(plain), salt, length, params, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived);
+    });
+  });
+}
+
+function scryptParams(record = {}) {
+  return {
+    N: Number(record.n) || 16384,
+    r: Number(record.r) || 8,
+    p: Number(record.p) || 1,
+  };
+}
+
 export function verifyPassword(plain, record) {
   if (!record?.salt || !record?.hash) return false;
   const salt = Buffer.from(record.salt, "base64url");
   const expected = Buffer.from(record.hash, "base64url");
-  const actual = crypto.scryptSync(String(plain), salt, expected.length, {
-    N: Number(record.n) || 16384,
-    r: Number(record.r) || 8,
-    p: Number(record.p) || 1,
-  });
+  const actual = crypto.scryptSync(String(plain), salt, expected.length, scryptParams(record));
   if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+// Versão assíncrona usada nas rotas HTTP: o scrypt roda na threadpool do Node e
+// não congela o event loop enquanto um login ou uma transmissão é autenticado.
+export async function verifyPasswordAsync(plain, record) {
+  if (!record?.salt || !record?.hash) return false;
+  const salt = Buffer.from(record.salt, "base64url");
+  const expected = Buffer.from(record.hash, "base64url");
+  const actual = await scryptAsync(plain, salt, expected.length, scryptParams(record));
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+// Conta inexistente/sem senha também paga o custo de um scrypt, para o tempo de
+// resposta não denunciar quais nomes existem.
+export async function verifyDummyPasswordAsync(plain) {
+  const salt = Buffer.alloc(16, 7);
+  const expected = Buffer.alloc(KEY_BYTES, 3);
+  const actual = await scryptAsync(plain, salt, expected.length, { N: 16384, r: 8, p: 1 });
   return crypto.timingSafeEqual(actual, expected);
 }
 

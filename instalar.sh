@@ -24,6 +24,6 @@ admin_user="$(sed -n 's/^VIEWER_USER=//p' .env | head -n1)"
 echo
 echo "Spartan Live está no ar."
 echo "Abre no navegador: http://IP-DESTE-SERVIDOR:8097"
-echo "Admin da página: ${admin_user} (a senha inicial aparece no log do site, uma vez)"
-echo "  docker compose logs spartan-live-site | grep 'Senha inicial'"
+echo "Admin da página: ${admin_user} (a senha inicial fica no arquivo 0600 do volume)"
+echo "  docker exec spartan-live-site cat /app/data/admin-inicial.txt"
 echo "Esqueceu a senha? ./admin-reset.sh link ${admin_user}"

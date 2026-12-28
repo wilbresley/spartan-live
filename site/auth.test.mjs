@@ -127,3 +127,12 @@ test("com Cloudflare na frente o visitante real aparece", () => {
   assert.equal(trusted("173.245.64.0"), false);
   assert.equal(pickClientIp("172.26.0.1", "203.0.113.10, 173.245.48.9", trusted), "203.0.113.10");
 });
+
+test("ranges IPv6 da Cloudflare e XFF com IPv6 também são reconhecidos", () => {
+  const trusted = makeTrustedProxies("2400:cb00::/32, 2606:4700::/32", ["172.26.0.1"]);
+  assert.equal(trusted("2400:cb00::1"), true);
+  assert.equal(trusted("2606:4700:10::6816:586"), true);
+  assert.equal(trusted("2400:cb01::1"), false);
+  assert.equal(pickClientIp("172.26.0.1", "203.0.113.10, 2400:cb00::1", trusted), "203.0.113.10");
+  assert.equal(pickClientIp("172.26.0.1", "garbage, 203.0.113.10", trusted), "203.0.113.10");
+});

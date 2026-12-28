@@ -1,7 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { hashPassword, passwordStamp, verifyPassword } from "./password.mjs";
+import {
+  hashPassword,
+  passwordStamp,
+  verifyDummyPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+} from "./password.mjs";
 
 // Apelido de tela e nome de usuário são a mesma coisa: quem transmite entra com o
 // próprio nome e a grade mostra esse nome. Por isso o formato é o mesmo do antigo
@@ -297,11 +303,35 @@ export function verifyUserLogin(store, name, plain, now = Date.now()) {
   return { ok: true, user };
 }
 
+export async function verifyUserLoginAsync(store, name, plain, now = Date.now()) {
+  const user = findUser(store, name);
+  if (!user) {
+    await verifyDummyPasswordAsync(plain);
+    return { ok: false, reason: "user" };
+  }
+  if (!looksLikeHash(user)) {
+    await verifyDummyPasswordAsync(plain);
+    return { ok: false, reason: "nopass" };
+  }
+  if (!(await verifyPasswordAsync(String(plain || ""), user))) return { ok: false, reason: "pass" };
+  user.lastLoginAt = now;
+  return { ok: true, user };
+}
+
 // Credencial de transmissão: é o mesmo usuário e a mesma senha do site.
 export function publishAllowed(store, name, plain) {
   const user = findUser(store, name);
   if (!user || !looksLikeHash(user) || user.mustChange) return false;
   return verifyPassword(String(plain || ""), user);
+}
+
+export async function publishAllowedAsync(store, name, plain) {
+  const user = findUser(store, name);
+  if (!user || !looksLikeHash(user) || user.mustChange) {
+    await verifyDummyPasswordAsync(plain);
+    return false;
+  }
+  return verifyPasswordAsync(String(plain || ""), user);
 }
 
 export function userStamp(user) {
