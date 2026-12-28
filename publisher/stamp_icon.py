@@ -7,7 +7,6 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
-from PIL import Image
 from PyInstaller.utils.win32.icon import RT_GROUP_ICON, RT_ICON, IconFile
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -265,17 +264,33 @@ def extract(path, size):
     for i in range(0, width * height * 4, 4):
         blue, green, red, alpha = blob[i : i + 4]
         pixels += bytes((red, green, blue, alpha or 255))
-    return Image.frombytes("RGBA", (width, height), bytes(pixels))
+    return (width, height, bytes(pixels))
+
+
+def resize_nearest(image, width, height):
+    source_width, source_height, source = image
+    out = bytearray(width * height * 4)
+    for y in range(height):
+        sy = min(source_height - 1, (y * source_height) // height)
+        for x in range(width):
+            sx = min(source_width - 1, (x * source_width) // width)
+            si = (sy * source_width + sx) * 4
+            di = (y * width + x) * 4
+            out[di : di + 4] = source[si : si + 4]
+    return (width, height, bytes(out))
 
 
 def distance(left, right):
-    a = left.convert("RGB")
-    b = right.convert("RGB").resize(a.size)
+    a_width, a_height, a_pixels = left
+    if right[0] != a_width or right[1] != a_height:
+        right = resize_nearest(right, a_width, a_height)
+    b_pixels = right[2]
     total = 0
-    n = a.size[0] * a.size[1] * 3
-    for p, q in zip(a.tobytes(), b.tobytes()):
-        total += abs(p - q)
-    return total / n
+    for i in range(0, a_width * a_height * 4, 4):
+        total += abs(a_pixels[i] - b_pixels[i])
+        total += abs(a_pixels[i + 1] - b_pixels[i + 1])
+        total += abs(a_pixels[i + 2] - b_pixels[i + 2])
+    return total / (a_width * a_height * 3)
 
 
 def notify_shell(exe):

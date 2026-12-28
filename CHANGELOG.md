@@ -42,9 +42,10 @@
 - Site: Node `26.15.0` → `26.15.1`, hls.js → `1.7.5`.
 - MediaMTX: `1.21.4` → `1.23.0`.
 - Publicador: Python `3.12` → `3.14.11`; PySide6 `6.12.1`, NumPy `2.5.5`,
-  soxr `1.2.0`, Pillow `13.0.0`, PyInstaller `6.22.3`, PyAudioWPatch `0.2.12.9`,
+  soxr `1.2.0`, PyInstaller `6.22.3`, PyAudioWPatch `0.2.12.9`,
   FFmpeg estável `9.1` (SHA-256 `b9bbbb3a...4d658fd`). `build.ps1` prefere
-  `py -3.14` e o `.exe` novo foi publicado em `download/SpartanLive.exe`.
+  `py -3.14`, `stamp_icon.py` confere o ícone sem Pillow e o `.exe` novo foi
+  publicado em `download/SpartanLive.exe`.
 - CI no GitHub Actions (Node 26 + Python 3.14), Dependabot e alertas de segurança
   ativados; script `scripts/backup-data.sh` para backup do volume.
 - Testes: **140 do site** e **66 do programa**, mais os dois jobs do CI no GitHub.

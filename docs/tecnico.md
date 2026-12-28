@@ -135,7 +135,7 @@ cd publisher
 .\build.ps1
 ```
 
-O build usa **FFmpeg 9.1** estável (não o `master`), `PySide6 6.12.1`, `NumPy 2.5.5`, `soxr 1.2.0`, `PyAudioWPatch 0.2.12.9`, `PyInstaller 6.22.3` e `Pillow 13.0.0` (só para gravar o ícone). A build do FFmpeg 9.1 essentials usada em 28/12/2026 tem SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`; para atualizar, troque a URL e o hash de forma consciente, nunca `latest`.
+O build usa **FFmpeg 9.1** estável (não o `master`), `PySide6 6.12.1`, `NumPy 2.5.5`, `soxr 1.2.0`, `PyAudioWPatch 0.2.12.9` e `PyInstaller 6.22.3`; a conferência do ícone em `stamp_icon.py` é feita sem Pillow. A build do FFmpeg 9.1 essentials usada em 28/12/2026 tem SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`; para atualizar, troque a URL e o hash de forma consciente, nunca `latest`.
 
 `build.ps1` instala o empacotador e o PySide6, gera `publisher\dist\SpartanLive.exe`, grava o ícone do projeto e tenta atualizar `C:\POGRAMAS\SpartanLive.exe`. Se esse arquivo estiver travado porque o programa está aberto, o script encerra **somente** o processo `SpartanLive`, espera ele sair e tenta a cópia por alguns segundos; se ainda assim falhar, ele para com erro. O `publish.json` entra no executável só com host e porta: o apelido e a senha são da conta de quem transmite. O campo de servidor sai vazio.
 
