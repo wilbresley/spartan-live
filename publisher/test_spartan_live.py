@@ -939,6 +939,7 @@ class PublisherTests(unittest.TestCase):
         return path
 
     def test_botao_transmitir_cabe_na_janela(self):
+        from PySide6.QtCore import QPoint, Qt
         from spartan_live import DEFAULT_HEIGHT, DEFAULT_WIDTH
 
         app = App()
@@ -948,8 +949,21 @@ class PublisherTests(unittest.TestCase):
             app.update()
             bottom = app.button.winfo_y() + app.button.winfo_height()
             self.assertGreater(app.button.winfo_height(), 30)
-            self.assertGreaterEqual(app.content.winfo_reqheight(), DEFAULT_HEIGHT - 44)
+            self.assertGreater(app.content.winfo_reqheight(), 0)
             self.assertLessEqual(bottom, app.content.winfo_height())
+            self.assertLessEqual(
+                app.button.mapTo(app, QPoint(0, app.button.height())).y(),
+                app.scroll_area.viewport().mapTo(app, QPoint(0, app.scroll_area.viewport().height())).y(),
+            )
+            self.assertTrue(app.version_label.alignment() & Qt.AlignmentFlag.AlignHCenter)
+            self.assertLess(
+                app.button.mapTo(app, QPoint(0, app.button.height())).y(),
+                app.version_label.mapTo(app, QPoint(0, 0)).y(),
+            )
+            self.assertGreaterEqual(
+                app.version_label.mapTo(app, QPoint(0, 0)).y(),
+                app.scroll_area.viewport().mapTo(app, QPoint(0, app.scroll_area.viewport().height())).y(),
+            )
             self.assertLess(app.windows_check.winfo_y() + app.windows_check.winfo_height(), app.button.winfo_y())
             self.assertEqual(app.button.label, "Transmitir")
             self.assertFalse(app.v_scroll.winfo_ismapped())

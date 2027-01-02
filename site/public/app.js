@@ -55,15 +55,25 @@ import {
   ROLE_ADMIN,
   accountLink,
   accountMessage,
+  accountRoleLabel,
   deleteBlocked,
+  moderatorResetBlocked,
   nameProblem,
   normalizeName,
-  roleLabel,
   sortUsers,
   userState,
 } from "./users-ui.mjs";
 import { identityLabel } from "./identity-label.mjs";
 import { createChatUI } from "./chat-ui.mjs";
+import { overlayStack } from "./overlay-stack.mjs";
+import { fitScale, zoomAfterWheel } from "./image-viewer.mjs";
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !overlayStack.top()) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  overlayStack.closeTop();
+}, true);
 
 // A sala vem do primeiro segmento da URL. "/" é a principal; /rpg é a sala rpg.
 const pathFirst = location.pathname.split("/").filter(Boolean)[0] || "";
@@ -75,6 +85,7 @@ let currentRoomId = ROOM_SLUG || "principal";
 let chatUI = null;
 let versionNoticeBusy = false;
 let versionNoticeDone = false;
+let versionNoticeToken = 0;
 let versionNoticeValue = "";
 
 const DEFAULT_SITE_SETTINGS = {
@@ -477,6 +488,8 @@ function saveStoredGifIndex(key, index) {
 let sadGifIndex = readStoredGifIndex(SAD_INDEX_KEY, SAD_GIFS.length);
 let happyGifIndex = readStoredGifIndex(HAPPY_INDEX_KEY, HAPPY_GIFS.length);
 let currentEmptyMode = "";
+let guestGoneTimer = 0;
+let guestGifIndex = 0;
 
 function advanceSadGif() {
   const picked = pickNextGif(SAD_GIFS, sadGifIndex);
@@ -1031,6 +1044,8 @@ async function flushChime(now) {
 }
 let viewerRole = "owner";
 let viewerIsAdmin = false;
+let viewerIsModerator = false;
+let viewerCanDownload = false;
 let viewerUser = "";
 let viewerGuestKind = "";
 let guestTempInvite = null;
@@ -1040,8 +1055,6 @@ let guestPickTimer = 0;
 let guestHoldTimer = 0;
 let guestHoldDone = false;
 let guestCopyTimer = 0;
-let guestGoneTimer = 0;
-let guestGifIndex = 0;
 let guestRevokeKind = "temporary";
 let guestWarnTimer = 0;
 let audienceCache = [];
@@ -1146,7 +1159,8 @@ function finishEnterApp() {
   hideViewModeAsk();
   showApp();
   paintGuest();
-  void checkVersionNotice();
+  if (viewerCanDownload) void checkVersionNotice();
+  else closeVersionNotice();
   chatUI?.refresh();
   if (viewerRole !== "guest") return loadGuestBar().then(() => refresh());
   return refresh();
@@ -1276,9 +1290,24 @@ function showGuestGone(reason) {
 }
 
 function paintAdminTools() {
-  document.querySelector("#m-set-people")?.classList.toggle("hidden", !viewerIsAdmin);
+  const staff = viewerIsAdmin || viewerIsModerator;
+  document.querySelector("#m-set-people")?.classList.toggle("hidden", !staff);
+  document.querySelector("#m-set-rooms-admin")?.classList.toggle("hidden", !viewerIsAdmin);
+  document.querySelector("#m-set-defaults")?.classList.toggle("hidden", !viewerIsAdmin);
   const obsLabel = document.querySelector("#m-set-obs-label");
   if (obsLabel) obsLabel.textContent = viewerIsAdmin ? "Chaves OBS" : "OBS Studio";
+}
+
+function paintProgramAccess() {
+  const allowed = Boolean(viewerCanDownload);
+  for (const id of ["#download", "#download-note", "#m-set-download", "#m-set-download-note"]) {
+    const node = document.querySelector(id);
+    if (node) node.classList.toggle("hidden", !allowed);
+  }
+  if (!allowed) {
+    document.querySelector("#download-ask")?.classList.add("hidden");
+    closeVersionNotice();
+  }
 }
 
 // Nome no topo, à esquerda da engrenagem: a conta quando é conta, o crachá do
@@ -1303,11 +1332,16 @@ function applyViewer(me) {
   viewerUser = String(me?.user || "");
   viewerRole = me?.role === "guest" ? "guest" : me?.role === "admin" ? "owner" : "user";
   viewerIsAdmin = me?.role === ROLE_ADMIN;
+  viewerIsModerator = Boolean(!viewerIsAdmin && me?.moderator);
+  viewerCanDownload = typeof me?.canDownload === "boolean"
+    ? me.canDownload
+    : Boolean(me?.role && me.role !== "guest" && me?.user && !me?.mustChange);
   if (Number(me?.accessId) === 3) viewerGuestKind = "permanent";
   else if (Number(me?.accessId) === 2) viewerGuestKind = "temporary";
   else viewerGuestKind = me?.kind || "";
   document.body.dataset.guest = viewerRole === "guest" ? "1" : "";
   paintAdminTools();
+  paintProgramAccess();
   paintWhoami();
   paintRoomControls();
 }
@@ -1517,6 +1551,8 @@ function showLogin() {
   pendingChime = null;
   stopAll();
   chatUI?.reset();
+  versionNoticeToken += 1;
+  versionNoticeBusy = false;
   versionNoticeDone = false;
   document.querySelector("#version-pop")?.classList.add("hidden");
   hideGuestGone();
@@ -1526,9 +1562,13 @@ function showLogin() {
   currentRoomId = "principal";
   viewerRole = "owner";
   viewerIsAdmin = false;
+  viewerIsModerator = false;
+  viewerCanDownload = false;
   viewerUser = "";
   viewerGuestKind = "";
+  versionNoticeValue = "";
   paintAdminTools();
+  paintProgramAccess();
   paintRoomControls();
   paintWhoami();
   closeUsers();
@@ -2037,9 +2077,8 @@ function noteRailEmpty() {
   const next = railAfterEmpty(railState);
   if (next === railState) return;
   railState = next;
-  pcLivesPinned = false;
-  rememberRail();
-  paintRail();
+  if (!railState.pinned) setPcLives(false);
+  else paintRail();
 }
 
 paintRail();
@@ -3375,6 +3414,7 @@ function mirrorDownloadNote() {
   }, 400);
 }
 document.querySelector("#m-set-download")?.addEventListener("click", () => {
+  if (!viewerCanDownload) return;
   if (isMobileView()) {
     document.querySelector("#download-ask")?.classList.remove("hidden");
     return;
@@ -3388,6 +3428,7 @@ document.querySelector("#download-ask")?.addEventListener("click", (event) => {
 });
 document.querySelector("#download-ask-yes")?.addEventListener("click", () => {
   closeDownloadAsk();
+  if (!viewerCanDownload) return;
   document.querySelector("#download")?.click();
   mirrorDownloadNote();
 });
@@ -3476,6 +3517,7 @@ document.addEventListener("click", (event) => {
 });
 
 document.querySelector("#download").addEventListener("click", async () => {
+  if (!viewerCanDownload) return;
   const note = document.querySelector("#download-note");
   note.textContent = "";
   try {
@@ -3695,26 +3737,48 @@ function paintUsers() {
     name.textContent = user.user;
     const meta = document.createElement("em");
     meta.className = `users-meta users-meta-${state.kind}`;
-    meta.textContent = `${roleLabel(user.role)} · ${state.label}`;
+    meta.textContent = `${accountRoleLabel(user)} · ${state.label}`;
     who.append(name, meta);
     const tools = document.createElement("div");
     tools.className = "users-tools";
+
+    if (viewerIsAdmin && user.role !== ROLE_ADMIN) {
+      const mod = document.createElement("button");
+      mod.type = "button";
+      mod.dataset.act = "moderator";
+      mod.textContent = "Moderador";
+      mod.classList.toggle("is-mod-on", Boolean(user.moderator));
+      mod.setAttribute("aria-pressed", user.moderator ? "true" : "false");
+      mod.title = user.moderator ? "Remover cargo de moderador" : "Dar cargo de moderador";
+      tools.append(mod);
+    }
+
     const reset = document.createElement("button");
     reset.type = "button";
     reset.dataset.act = "reset";
-    reset.textContent = "Novo link";
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.dataset.act = "delete";
-    const blocked = deleteBlocked(user, usersMe, usersCache);
-    const armed = usersArmed === user.user;
-    remove.textContent = blocked ? "Excluir" : armed ? "Confirmar?" : "Excluir";
-    remove.classList.toggle("is-armed", armed && !blocked);
-    if (blocked) {
-      remove.disabled = true;
-      remove.title = blocked;
+    reset.textContent = "Nova senha";
+    const resetBlocked = moderatorResetBlocked(user, viewerIsAdmin);
+    if (resetBlocked) {
+      reset.disabled = true;
+      reset.title = resetBlocked;
     }
-    tools.append(reset, remove);
+    tools.append(reset);
+
+    if (viewerIsAdmin) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.dataset.act = "delete";
+      const blocked = deleteBlocked(user, usersMe, usersCache);
+      const armed = usersArmed === user.user;
+      remove.textContent = blocked ? "Excluir" : armed ? "Confirmar?" : "Excluir";
+      remove.classList.toggle("is-armed", armed && !blocked);
+      if (blocked) {
+        remove.disabled = true;
+        remove.title = blocked;
+      }
+      tools.append(remove);
+    }
+
     item.append(who, tools);
     usersList.append(item);
   }
@@ -3729,12 +3793,13 @@ async function loadUsers() {
 }
 
 async function openUsers() {
-  if (!viewerIsAdmin || !usersPop) return;
+  if (!(viewerIsAdmin || viewerIsModerator) || !usersPop) return;
   usersArmed = "";
   window.clearTimeout(usersArmTimer);
   sayUsers("");
   usersLinkText = "";
   usersLinkBox?.classList.add("hidden");
+  usersForm?.classList.toggle("hidden", !viewerIsAdmin);
   usersPop.classList.remove("hidden");
   try {
     await loadUsers();
@@ -3757,9 +3822,22 @@ async function resetAccount(name) {
     window.clearTimeout(usersArmTimer);
     await loadUsers();
     showUsersLink(name, data.path, MESSAGE_RESET);
-    sayUsers(`Link novo de ${name}. Vale 24 horas e só abre uma vez.`);
+    sayUsers(`Nova senha de ${name}. Vale 24 horas e só abre uma vez.`);
   } catch (error) {
-    sayUsers(error.message || "Não consegui gerar o link.");
+    sayUsers(error.message || "Não consegui gerar a nova senha.");
+  }
+}
+
+async function toggleModerator(name, next) {
+  try {
+    await api("/api/admin/users/moderator", {
+      method: "POST",
+      body: JSON.stringify({ user: name, moderator: Boolean(next) }),
+    });
+    await loadUsers();
+    sayUsers(next ? `${name} agora é moderador.` : `${name} não é mais moderador.`);
+  } catch (error) {
+    sayUsers(error.message || "Não consegui alterar o cargo de moderador.");
   }
 }
 
@@ -3784,6 +3862,12 @@ usersList?.addEventListener("click", async (event) => {
     await resetAccount(name);
     return;
   }
+  if (button.dataset.act === "moderator") {
+    const user = usersCache.find((row) => row.user === name);
+    await toggleModerator(name, !user?.moderator);
+    return;
+  }
+  if (button.dataset.act !== "delete") return;
   if (usersArmed !== name) {
     usersArmed = name;
     window.clearTimeout(usersArmTimer);
@@ -3799,6 +3883,7 @@ usersList?.addEventListener("click", async (event) => {
 
 usersForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!viewerIsAdmin) return;
   const problem = nameProblem(usersNameInput?.value || "");
   if (problem) {
     sayUsers(problem);
@@ -4871,24 +4956,136 @@ nickForm?.addEventListener("submit", (event) => {
 });
 
 const imageLightbox = document.querySelector("#image-lightbox");
+const imageLightboxStage = document.querySelector("#image-lightbox-stage");
 const imageLightboxImg = document.querySelector("#image-lightbox-img");
 const imageLightboxClose = document.querySelector("#image-lightbox-close");
+const imageLightboxReset = document.querySelector("#image-lightbox-reset");
+let lightboxZoom = 1;
+let lightboxPanX = 0;
+let lightboxPanY = 0;
+let lightboxBaseW = 0;
+let lightboxBaseH = 0;
+let lightboxDrag = null;
+let lightboxReturnFocus = null;
+
+function clampLightboxPan() {
+  if (!imageLightboxStage) return;
+  const maxX = Math.max(0, (lightboxBaseW * lightboxZoom - imageLightboxStage.clientWidth) / 2);
+  const maxY = Math.max(0, (lightboxBaseH * lightboxZoom - imageLightboxStage.clientHeight) / 2);
+  lightboxPanX = Math.max(-maxX, Math.min(maxX, lightboxPanX));
+  lightboxPanY = Math.max(-maxY, Math.min(maxY, lightboxPanY));
+}
+
+function paintLightboxTransform() {
+  if (!imageLightboxImg) return;
+  clampLightboxPan();
+  imageLightboxImg.style.transform = `translate(${lightboxPanX}px, ${lightboxPanY}px) scale(${lightboxZoom})`;
+  const zoomed = lightboxZoom > 1.001;
+  imageLightboxStage?.classList.toggle("is-zoomed", zoomed);
+  if (imageLightboxReset) imageLightboxReset.hidden = !zoomed;
+}
+
+function layoutLightboxImage() {
+  if (!imageLightboxImg || !imageLightboxStage || imageLightbox.classList.contains("hidden")) return;
+  const naturalW = imageLightboxImg.naturalWidth;
+  const naturalH = imageLightboxImg.naturalHeight;
+  if (!naturalW || !naturalH) return;
+  const fit = fitScale(naturalW, naturalH, imageLightboxStage.clientWidth, imageLightboxStage.clientHeight);
+  lightboxBaseW = Math.max(1, naturalW * fit);
+  lightboxBaseH = Math.max(1, naturalH * fit);
+  imageLightboxImg.style.width = `${lightboxBaseW}px`;
+  imageLightboxImg.style.height = `${lightboxBaseH}px`;
+  paintLightboxTransform();
+}
+
+function resetLightboxZoom() {
+  lightboxZoom = 1;
+  lightboxPanX = 0;
+  lightboxPanY = 0;
+  paintLightboxTransform();
+}
 
 function openImageLightbox(src, alt = "Imagem") {
   if (!imageLightbox || !imageLightboxImg) return;
-  imageLightboxImg.src = src;
-  imageLightboxImg.alt = alt;
+  lightboxReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  lightboxZoom = 1;
+  lightboxPanX = 0;
+  lightboxPanY = 0;
   imageLightbox.classList.remove("hidden");
+  overlayStack.push("image-lightbox", closeImageLightbox);
+  imageLightboxImg.alt = alt;
+  imageLightboxImg.src = src;
+  const paintNow = () => requestAnimationFrame(layoutLightboxImage);
+  if (imageLightboxImg.complete && imageLightboxImg.naturalWidth) paintNow();
   imageLightboxClose?.focus();
 }
 
 function closeImageLightbox() {
-  imageLightbox?.classList.add("hidden");
+  if (!imageLightbox || imageLightbox.classList.contains("hidden")) return;
+  imageLightbox.classList.add("hidden");
+  overlayStack.remove("image-lightbox");
+  lightboxDrag = null;
+  imageLightboxStage?.classList.remove("is-dragging");
+  resetLightboxZoom();
+  if (lightboxReturnFocus?.isConnected) lightboxReturnFocus.focus();
+  lightboxReturnFocus = null;
 }
 
+imageLightboxImg?.addEventListener("load", () => {
+  lightboxBaseW = 0;
+  lightboxBaseH = 0;
+  layoutLightboxImage();
+});
 imageLightboxClose?.addEventListener("click", closeImageLightbox);
+imageLightboxReset?.addEventListener("click", resetLightboxZoom);
 imageLightbox?.addEventListener("click", (event) => {
   if (event.target === imageLightbox) closeImageLightbox();
+});
+imageLightboxStage?.addEventListener("wheel", (event) => {
+  if (imageLightbox.classList.contains("hidden")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const next = zoomAfterWheel(lightboxZoom, event.deltaY);
+  if (Math.abs(next - lightboxZoom) < 0.0001) return;
+  const rect = imageLightboxStage.getBoundingClientRect();
+  const cx = event.clientX - (rect.left + rect.width / 2);
+  const cy = event.clientY - (rect.top + rect.height / 2);
+  const ratio = next / lightboxZoom;
+  lightboxPanX = cx - (cx - lightboxPanX) * ratio;
+  lightboxPanY = cy - (cy - lightboxPanY) * ratio;
+  lightboxZoom = next;
+  paintLightboxTransform();
+}, { passive: false });
+imageLightboxStage?.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || lightboxZoom <= 1.001) return;
+  event.preventDefault();
+  lightboxDrag = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    panX: lightboxPanX,
+    panY: lightboxPanY,
+  };
+  imageLightboxStage.setPointerCapture?.(event.pointerId);
+  imageLightboxStage.classList.add("is-dragging");
+});
+imageLightboxStage?.addEventListener("pointermove", (event) => {
+  if (!lightboxDrag || event.pointerId !== lightboxDrag.pointerId) return;
+  lightboxPanX = lightboxDrag.panX + (event.clientX - lightboxDrag.x);
+  lightboxPanY = lightboxDrag.panY + (event.clientY - lightboxDrag.y);
+  paintLightboxTransform();
+});
+function endLightboxDrag(event) {
+  if (!lightboxDrag || event.pointerId !== lightboxDrag.pointerId) return;
+  imageLightboxStage.releasePointerCapture?.(event.pointerId);
+  lightboxDrag = null;
+  imageLightboxStage.classList.remove("is-dragging");
+}
+imageLightboxStage?.addEventListener("pointerup", endLightboxDrag);
+imageLightboxStage?.addEventListener("pointercancel", endLightboxDrag);
+window.addEventListener("resize", () => {
+  if (!imageLightbox || imageLightbox.classList.contains("hidden")) return;
+  layoutLightboxImage();
 });
 document.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target.closest(".brand-logo, .login-logo, .m-brand img") : null;
@@ -4897,12 +5094,6 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();
   openImageLightbox("/spartan-taskbar.png", "Spartan Live");
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !imageLightbox || imageLightbox.classList.contains("hidden")) return;
-  event.stopPropagation();
-  event.preventDefault();
-  closeImageLightbox();
-}, true);
 
 const versionPop = document.querySelector("#version-pop");
 const versionText = document.querySelector("#version-text");
@@ -4910,7 +5101,7 @@ const versionConfirm = document.querySelector("#version-confirm");
 const versionDownload = document.querySelector("#version-download");
 
 function openVersionNotice(version) {
-  if (!versionPop) return;
+  if (!versionPop || !viewerCanDownload) return;
   versionNoticeValue = version;
   if (versionText) {
     versionText.textContent = `A versão ${version} do SpartanLive.exe está disponível. Baixe o programa novo para ficar atualizado.`;
@@ -4924,21 +5115,24 @@ function closeVersionNotice() {
 }
 
 async function checkVersionNotice() {
-  if (versionNoticeBusy || versionNoticeDone) return;
+  if (!viewerCanDownload || versionNoticeBusy || versionNoticeDone) return;
+  const token = versionNoticeToken;
   versionNoticeBusy = true;
   try {
     const response = await fetch("/api/version/notice", { credentials: "same-origin" });
+    if (token !== versionNoticeToken || !viewerCanDownload) return;
     if (!response.ok) {
       versionNoticeDone = true;
       return;
     }
     const data = await response.json().catch(() => ({}));
+    if (token !== versionNoticeToken || !viewerCanDownload) return;
     if (data?.show && data.version) openVersionNotice(String(data.version));
     else versionNoticeDone = true;
   } catch {
     /* sem rede: tenta no próximo login */
   } finally {
-    versionNoticeBusy = false;
+    if (token === versionNoticeToken) versionNoticeBusy = false;
   }
 }
 
@@ -4962,6 +5156,12 @@ versionConfirm?.addEventListener("click", async () => {
     versionConfirm.disabled = false;
   }
 });
+versionDownload?.addEventListener("click", (event) => {
+  if (!viewerCanDownload) {
+    event.preventDefault();
+    closeVersionNotice();
+  }
+});
 versionPop?.addEventListener("click", (event) => {
   if (event.target === versionPop) closeVersionNotice();
 });
@@ -4980,6 +5180,8 @@ chatUI = createChatUI({
     role: viewerRole,
     user: viewerUser,
     nick: storedNick(),
+    admin: viewerIsAdmin,
+    moderator: viewerIsModerator,
     visible: !appView.classList.contains("hidden"),
     sessionReady: Boolean(viewerUser || viewerRole === "guest"),
   }),

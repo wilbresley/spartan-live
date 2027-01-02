@@ -1,3 +1,17 @@
+import { formatMessageTime, chatDayKey } from "./chat-time.mjs";
+import {
+  CHAT_TOAST_MS,
+  chatNotificationAllowed,
+  createChatNotifyState,
+  isChatMuted,
+  loadMuteUntil,
+  muteChat,
+  notifyChatMessage,
+  refreshMute,
+  unmuteChat,
+} from "./chat-notify.mjs";
+import { overlayStack } from "./overlay-stack.mjs";
+
 const MAX_CHARS = 5000;
 const MAX_IMAGES = 3;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -56,6 +70,14 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   const attachmentsEl = document.querySelector("#chat-attachments");
   const statusEl = document.querySelector("#chat-status");
   const closeButton = document.querySelector("#chat-close");
+  const notifyToggle = document.querySelector("#chat-notify-toggle");
+  const aboutOpen = document.querySelector("#chat-about-open");
+  const aboutModal = document.querySelector("#chat-about");
+  const aboutClose = document.querySelector("#chat-about-close");
+  const toastEl = document.querySelector("#chat-toast");
+  const toastOpen = document.querySelector("#chat-toast-open");
+  const toastClose = document.querySelector("#chat-toast-close");
+  const toastText = document.querySelector("#chat-toast-text");
   const openButtons = [document.querySelector("#chat-open"), document.querySelector("#chat-open-m")].filter(Boolean);
   const dots = [document.querySelector("#chat-dot"), document.querySelector("#chat-dot-m")].filter(Boolean);
   const clearAdminButton = document.querySelector("#m-set-clear-chats");
@@ -72,6 +94,13 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   let readKey = "";
   let pollTimer = 0;
   let pruneTimer = 0;
+  let toastHideTimer = 0;
+  let renderedDayKey = "";
+  let notifyState = refreshMute(
+    { ...createChatNotifyState(), mutedUntil: loadMuteUntil(localStorage) },
+    Date.now(),
+    localStorage,
+  );
 
   function state() {
     return getState ? getState() : {};
@@ -118,6 +147,72 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
     if (statusEl) statusEl.textContent = text || "";
   }
 
+  function hideChatToast() {
+    if (toastHideTimer) {
+      window.clearTimeout(toastHideTimer);
+      toastHideTimer = 0;
+    }
+    toastEl?.classList.add("hidden");
+  }
+
+  function paintNotifyToggle() {
+    if (!notifyToggle) return;
+    const muted = isChatMuted(notifyState, Date.now());
+    notifyToggle.classList.toggle("is-muted", muted);
+    notifyToggle.setAttribute("aria-pressed", muted ? "false" : "true");
+    const until = Number(notifyState.mutedUntil) || 0;
+    const clock = until ? new Date(until).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+    const label = muted
+      ? `Notificações desativadas até ${clock}. Clique para ativar.`
+      : "Desativar notificações por 12 horas";
+    notifyToggle.setAttribute("aria-label", label);
+    notifyToggle.title = label;
+  }
+
+  function showChatToast(authorName) {
+    if (!toastEl || !state().visible) return;
+    const host = document.fullscreenElement || document.body;
+    if (host && toastEl.parentElement !== host) host.append(toastEl);
+    if (toastText) {
+      const who = String(authorName || "").trim();
+      toastText.textContent = who ? `${who} mandou uma mensagem` : "Nova mensagem no chat";
+    }
+    toastEl.classList.remove("hidden");
+    if (toastHideTimer) window.clearTimeout(toastHideTimer);
+    toastHideTimer = window.setTimeout(() => {
+      toastHideTimer = 0;
+      toastEl.classList.add("hidden");
+    }, CHAT_TOAST_MS);
+    paintNotifyToggle();
+  }
+
+  function maybeNotifyChat(fresh, wasInitialized) {
+    if (!wasInitialized || isOpen || !Array.isArray(fresh) || fresh.length === 0) return;
+    const fromOthers = fresh.filter((message) => !ownMessage(message));
+    if (fromOthers.length === 0) return;
+    const now = Date.now();
+    const next = refreshMute(notifyState, now, localStorage);
+    if (next !== notifyState) notifyState = next;
+    paintNotifyToggle();
+    if (!chatNotificationAllowed(notifyState, { now, chatOpen: isOpen, own: false, baseline: false })) return;
+    notifyState = notifyChatMessage(notifyState, now);
+    const latest = fromOthers[fromOthers.length - 1];
+    showChatToast(latest.author?.name || "");
+  }
+
+  function openAbout() {
+    if (!aboutModal) return;
+    aboutModal.classList.remove("hidden");
+    overlayStack.push("chat-about", closeAbout);
+    aboutClose?.focus();
+  }
+
+  function closeAbout() {
+    if (!aboutModal || aboutModal.classList.contains("hidden")) return;
+    aboutModal.classList.add("hidden");
+    overlayStack.remove("chat-about");
+  }
+
   function pruneExpired() {
     const now = Date.now();
     const before = messages.length;
@@ -137,9 +232,12 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
     head.className = "chat-msg-head";
     const who = document.createElement("strong");
     who.textContent = message.author?.name || "Convidado";
-    const when = document.createElement("span");
-    const date = new Date(Number(message.createdAt) || Date.now());
-    when.textContent = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const when = document.createElement("time");
+    when.className = "chat-when";
+    const stamp = new Date(Number(message.createdAt) || Date.now());
+    when.dateTime = Number.isFinite(stamp.getTime()) ? stamp.toISOString() : "";
+    when.textContent = formatMessageTime(message.createdAt, Date.now());
+    when.title = Number.isFinite(stamp.getTime()) ? stamp.toLocaleString("pt-BR") : "";
     head.append(who, when);
     article.append(head);
 
@@ -181,6 +279,7 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
 
   function render(forceBottom = false) {
     if (!messagesEl) return;
+    renderedDayKey = chatDayKey(Date.now());
     const near = scrollNearBottom();
     messagesEl.replaceChildren();
     for (const message of messages) messagesEl.append(messageNode(message));
@@ -211,16 +310,19 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
         refreshing = false;
         return await refresh();
       }
+      const wasInitialized = initialized;
       epoch = String(data.epoch || "");
       if (!initialized) {
         messages = [];
         initialized = true;
       }
       const known = new Set(messages.map((message) => message.id));
+      const fresh = [];
       let changed = false;
       for (const message of data.messages || []) {
         if (!known.has(message.id)) {
           messages.push(message);
+          fresh.push(message);
           changed = true;
         }
       }
@@ -229,6 +331,7 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
         lastId = Math.max(lastId, ...messages.map((message) => Number(message.id) || 0));
       }
       if (pruneExpired()) changed = true;
+      maybeNotifyChat(fresh, wasInitialized);
       if (changed || isOpen) render(isOpen && changed);
       if (isOpen) markRead(); else paintUnread();
     } catch {
@@ -367,7 +470,9 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   function openChat() {
     syncReadKey();
     isOpen = true;
+    hideChatToast();
     modal?.classList.remove("hidden");
+    overlayStack.push("chat", closeChat);
     render(true);
     markRead();
     input?.focus();
@@ -376,8 +481,10 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   }
 
   function closeChat() {
+    closeAbout();
     isOpen = false;
     modal?.classList.add("hidden");
+    overlayStack.remove("chat");
     paintUnread();
   }
 
@@ -391,13 +498,32 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   modal?.addEventListener("click", (event) => {
     if (event.target === modal) closeChat();
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && isOpen) {
-      event.stopPropagation();
-      event.preventDefault();
-      closeChat();
-    }
-  }, true);
+  notifyToggle?.addEventListener("click", () => {
+    const now = Date.now();
+    notifyState = isChatMuted(notifyState, now)
+      ? unmuteChat(notifyState, now, localStorage)
+      : muteChat(notifyState, now, localStorage);
+    if (isChatMuted(notifyState, now)) hideChatToast();
+    paintNotifyToggle();
+  });
+  aboutOpen?.addEventListener("click", openAbout);
+  aboutClose?.addEventListener("click", closeAbout);
+  aboutModal?.addEventListener("click", (event) => {
+    if (event.target === aboutModal) closeAbout();
+  });
+  toastOpen?.addEventListener("click", () => {
+    hideChatToast();
+    openChat();
+  });
+  toastClose?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideChatToast();
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!toastEl || toastEl.classList.contains("hidden")) return;
+    const host = document.fullscreenElement || document.body;
+    if (host && toastEl.parentElement !== host) host.append(toastEl);
+  });
 
   sendButton?.addEventListener("click", () => { void sendMessage(); });
   attachButton?.addEventListener("click", () => fileInput?.click());
@@ -454,10 +580,13 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
 
   clearAdminButton?.addEventListener("click", async () => {
     if (!askConfirm) return;
+    const isAdmin = state().admin === true || state().role === "admin";
     const ok = await askConfirm({
-      title: "Limpar todos os chats?",
-      message: "Isso apaga na hora todas as mensagens e imagens de todas as salas. Não dá para recuperar.",
-      confirmLabel: "Limpar tudo",
+      title: isAdmin ? "Limpar todos os chats?" : "Limpar os chats das suas salas?",
+      message: isAdmin
+        ? "Isso apaga na hora todas as mensagens e imagens de todas as salas. Não dá para recuperar."
+        : "Isso apaga na hora as mensagens e imagens das salas que você pode acessar. Não dá para recuperar.",
+      confirmLabel: "Limpar chats",
       danger: true,
     });
     if (!ok) return;
@@ -487,13 +616,23 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
   }, 3000);
 
   pruneTimer = window.setInterval(() => {
+    const now = Date.now();
+    const next = refreshMute(notifyState, now, localStorage);
+    if (next !== notifyState) {
+      notifyState = next;
+      paintNotifyToggle();
+    }
     if (pruneExpired()) render(false);
+    else if (messages.length && chatDayKey(now) !== renderedDayKey) render(false);
   }, 1000);
 
   window.addEventListener("pagehide", () => {
     window.clearInterval(pollTimer);
     window.clearInterval(pruneTimer);
+    hideChatToast();
   });
+
+  paintNotifyToggle();
 
   return {
     refresh: () => void refresh(),
@@ -501,13 +640,25 @@ export function createChatUI({ roomApi, roomKey, askConfirm, getState, openImage
     close: closeChat,
     reset() {
       isOpen = false;
+      closeAbout();
+      hideChatToast();
       modal?.classList.add("hidden");
+      overlayStack.remove("chat");
+      overlayStack.remove("chat-about");
       messages = [];
       epoch = "";
       initialized = false;
       lastId = 0;
+      renderedDayKey = "";
       clearPending();
       setStatus("");
+      const now = Date.now();
+      notifyState = refreshMute(
+        { cooldownUntil: 0, toastUntil: 0, mutedUntil: loadMuteUntil(localStorage, now) },
+        now,
+        localStorage,
+      );
+      paintNotifyToggle();
       render(true);
     },
   };

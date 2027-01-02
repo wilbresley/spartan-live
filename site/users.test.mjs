@@ -25,6 +25,7 @@ import {
   revealUserObsKey,
   revokeUserObsKey,
   saveUsers,
+  setUserModerator,
   setUserObsKey,
   setUserPassword,
   userStamp,
@@ -320,6 +321,21 @@ test("chave OBS antiga sem cipher continua autenticando mas não é visualizáve
   delete ana.obs.expAt;
   assert.equal(findUserByObsKey(store, made.key, now + 1_000)?.user, "ana");
   assert.equal(revealUserObsKey(store, "ana", { now, secret: "segredo-de-teste" }).status, 409);
+});
+
+test("moderador é uma marca persistida de conta comum e nunca do admin", () => {
+  const store = storeWithAdmin();
+  const ana = withPublisher(store);
+  assert.equal(publicUser(ana).moderator, false);
+  assert.equal(setUserModerator(store, "ana", true).user.moderator, true);
+  const saved = normalizeStore(JSON.parse(JSON.stringify(store)));
+  assert.equal(publicUser(saved.users.find((row) => row.user === "ana")).moderator, true);
+  const admin = saved.users.find((row) => row.role === ROLE_ADMIN);
+  assert.equal(setUserModerator(saved, admin.user, true).status, 409);
+  saved.users.find((row) => row.user === "ana").role = ROLE_ADMIN;
+  saved.users.find((row) => row.user === "ana").moderator = true;
+  const normalized = normalizeStore(saved);
+  assert.equal(normalized.users.find((row) => row.user === "ana").moderator, false);
 });
 
 test("normalizeStore preserva a chave OBS válida e ignora hash inválido", () => {

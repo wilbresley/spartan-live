@@ -30,6 +30,7 @@ import {
   OBS_KEY_MAX_TTL_MS,
   OBS_KEY_MIN_TTL_MS,
   saveUsers,
+  setUserModerator,
   setUserObsKey,
   setUserPassword,
   setUserRooms,
@@ -67,6 +68,7 @@ import {
   CHAT_CONFIG,
   addUpload as addChatUpload,
   clearAll as clearChatAll,
+  clearRooms as clearChatRooms,
   createMessage as createChatMessage,
   getAttachment as getChatAttachment,
   listMessages as listChatMessages,
@@ -521,14 +523,25 @@ function sessionFrom(req) {
   return openSession(req).session;
 }
 
+function programEligibleAccount(account) {
+  if (!account || !account.hash || account.mustChange) return false;
+  return account.role === ROLE_USER || account.role === ROLE_ADMIN;
+}
+
+function programAccountForSession(session) {
+  if (!session || session.role === "guest") return null;
+  const account = sessionUser(session.u);
+  return programEligibleAccount(account) ? account : null;
+}
+
 function appUpdateForAccount(account) {
-  if (!account || account.role !== ROLE_USER || !account.hash || account.mustChange) return null;
+  if (!programEligibleAccount(account)) return null;
   return { version: APP_VERSION, show: account.appNoticeVersion !== APP_VERSION };
 }
 
 function appUpdateForSession(session) {
-  if (!session || session.role === "guest") return null;
-  return appUpdateForAccount(sessionUser(session.u));
+  const account = programAccountForSession(session);
+  return account ? { version: APP_VERSION, show: account.appNoticeVersion !== APP_VERSION } : null;
 }
 
 function sendGuestGone(res, reason = "") {
@@ -729,6 +742,10 @@ const STATIC = {
   "/index.html": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/chat-ui.mjs": { file: "chat-ui.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/chat-notify.mjs": { file: "chat-notify.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/chat-time.mjs": { file: "chat-time.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/overlay-stack.mjs": { file: "overlay-stack.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/image-viewer.mjs": { file: "image-viewer.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/buffer-math.mjs": { file: "buffer-math.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/presence.mjs": { file: "presence.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/rail-peek.mjs": { file: "rail-peek.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
@@ -1194,6 +1211,8 @@ async function handleLogin(req, res) {
     rtmpsHost,
     rtmpsPort,
     appUpdate: appUpdateForAccount(attempt.user),
+    canDownload: programEligibleAccount(attempt.user),
+    moderator: Boolean(attempt.user.role === ROLE_USER && attempt.user.moderator),
   }, {
     "set-cookie": cookieHeader(
       signSession(attempt.user.user, Date.now(), { role: attempt.user.role, pv: userStamp(attempt.user) }),
@@ -1630,19 +1649,59 @@ function requireAdmin(req, res) {
   return session;
 }
 
+function requireStaff(req, res) {
+  const session = openSession(req).session;
+  if (!session) {
+    sendJson(res, 401, { error: "sem sessao" });
+    return null;
+  }
+  if (session.role === "guest") {
+    sendJson(res, 403, { error: "Convidados não podem fazer isso." });
+    return null;
+  }
+  const account = sessionUser(session.u);
+  if (!account) {
+    sendJson(res, 401, { error: "sem sessao" });
+    return null;
+  }
+  const isAdmin = session.role === ROLE_ADMIN && account.role === ROLE_ADMIN;
+  const isModerator = account.role === ROLE_USER && account.moderator === true;
+  if (!isAdmin && !isModerator) {
+    sendJson(res, 403, { error: "Só o admin ou um moderador pode fazer isso." });
+    return null;
+  }
+  if (!account.hash || account.mustChange) {
+    sendJson(res, 403, { error: "Troque a senha antes de usar esta área.", mustChange: true });
+    return null;
+  }
+  return { session, account, isAdmin, isModerator };
+}
+
+function logStaffAction(account, action, detail = "") {
+  const suffix = detail ? ` ${detail}` : "";
+  console.log(`[staff] ${account?.user || "?"} ${action}${suffix}`);
+}
+
+function staffUserRank(user) {
+  if (user.role === ROLE_ADMIN) return 0;
+  return user.moderator ? 1 : 2;
+}
+
 async function handleAdminUsers(req, res, pathname) {
-  const session = requireAdmin(req, res);
-  if (!session) return;
+  const staff = requireStaff(req, res);
+  if (!staff) return;
+  const { session, account, isAdmin, isModerator } = staff;
 
   if (req.method === "GET") {
     const store = readUsersStore();
     const users = store.users
       .map((user) => publicUser(user))
       .sort((a, b) => {
-        if (a.role !== b.role) return a.role === ROLE_ADMIN ? -1 : 1;
+        const rank = staffUserRank(a) - staffUserRank(b);
+        if (rank !== 0) return rank;
         return a.user.localeCompare(b.user);
       });
-    sendJson(res, 200, { admin: session.u, users });
+    sendJson(res, 200, { admin: session.u, moderator: isModerator, users });
     return;
   }
 
@@ -1650,7 +1709,31 @@ async function handleAdminUsers(req, res, pathname) {
   const name = normalizeUserName(body.user || "");
   const store = readUsersStore();
 
+  if (pathname === "/api/admin/users/moderator") {
+    if (!isAdmin) {
+      sendJson(res, 403, { error: "Só o admin pode definir moderadores." });
+      return;
+    }
+    if (typeof body.moderator !== "boolean") {
+      sendJson(res, 400, { error: "Valor inválido para moderador." });
+      return;
+    }
+    const changed = setUserModerator(store, name, body.moderator);
+    if (changed.error) {
+      sendJson(res, changed.status || 400, { error: changed.error });
+      return;
+    }
+    writeUsersStore(store);
+    logStaffAction(account, body.moderator ? "marcou moderador" : "removeu moderador", `conta=${name}`);
+    sendJson(res, 200, { ok: true, user: publicUser(changed.user) });
+    return;
+  }
+
   if (pathname === "/api/admin/users/delete") {
+    if (!isAdmin) {
+      sendJson(res, 403, { error: "Só o admin pode excluir contas." });
+      return;
+    }
     if (name === normalizeUserName(session.u)) {
       sendJson(res, 409, { error: "Para excluir a própria conta, use outra conta admin." });
       return;
@@ -1661,20 +1744,38 @@ async function handleAdminUsers(req, res, pathname) {
       return;
     }
     writeUsersStore(store);
+    logStaffAction(account, "excluiu conta", `conta=${name}`);
     await kickAccountLives(name);
     sendJson(res, 200, { ok: true, user: name });
     return;
   }
 
   if (pathname === "/api/admin/users/reset") {
+    const target = findUser(store, name);
+    if (!target) {
+      sendJson(res, 404, { error: "usuário não encontrado" });
+      return;
+    }
+    if (!isAdmin) {
+      if (target.role === ROLE_ADMIN || target.moderator === true) {
+        sendJson(res, 403, { error: "Moderador não pode gerar senha de admin ou de outro moderador." });
+        return;
+      }
+    }
     const reset = resetUserPassword(store, name);
     if (reset.error) {
       sendJson(res, reset.status || 400, { error: reset.error });
       return;
     }
     writeUsersStore(store);
+    logStaffAction(account, "gerou nova senha", `conta=${name}`);
     await kickAccountLives(name);
     sendJson(res, 200, { ok: true, path: firstAccessPath(reset.token), user: publicUser(reset.user) });
+    return;
+  }
+
+  if (!isAdmin) {
+    sendJson(res, 403, { error: "Só o admin pode criar contas ou alterar salas." });
     return;
   }
 
@@ -2400,7 +2501,7 @@ async function handle(req, res) {
   }
 
   if (req.method === "GET" && pathname === "/api/version") {
-    sendJson(res, 200, { version: APP_VERSION, download: "/download/SpartanLive.exe" }, { "cache-control": "no-store" });
+    sendJson(res, 200, { version: APP_VERSION }, { "cache-control": "no-store" });
     return;
   }
 
@@ -2410,7 +2511,12 @@ async function handle(req, res) {
       sendJson(res, 401, { error: "sem sessao" });
       return;
     }
-    const update = appUpdateForSession(session);
+    const account = programAccountForSession(session);
+    if (!account) {
+      sendJson(res, 403, { error: "sem permissao" });
+      return;
+    }
+    const update = appUpdateForAccount(account);
     sendJson(res, 200, { version: APP_VERSION, show: Boolean(update?.show) });
     return;
   }
@@ -2428,7 +2534,7 @@ async function handle(req, res) {
     }
     const store = readUsersStore();
     const account = findUser(store, session.u);
-    if (!account || account.role !== ROLE_USER || !account.hash || account.mustChange) {
+    if (!programEligibleAccount(account)) {
       sendJson(res, 403, { error: "sem permissao" });
       return;
     }
@@ -2492,6 +2598,7 @@ async function handle(req, res) {
   if (
     pathname === "/api/admin/users"
     || pathname === "/api/admin/users/reset"
+    || pathname === "/api/admin/users/moderator"
     || pathname === "/api/admin/users/delete"
     || pathname === "/api/admin/users/rooms"
   ) {
@@ -2536,14 +2643,29 @@ async function handle(req, res) {
   }
 
   if (pathname === "/api/admin/chat/clear") {
-    const admin = requireAdmin(req, res);
-    if (!admin) return;
+    const staff = requireStaff(req, res);
+    if (!staff) return;
     if (req.method !== "POST") {
       sendJson(res, 405, { error: "metodo invalido" });
       return;
     }
-    clearChatAll();
-    sendJson(res, 200, { ok: true });
+    if (staff.isAdmin) {
+      clearChatAll();
+      logStaffAction(staff.account, "limpou todos os chats");
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const allowed = roomsForSession(
+      { u: staff.account.user, role: staff.account.role },
+      readRoomsStore(),
+    ).map((room) => room.id);
+    if (allowed.length === 0) {
+      sendJson(res, 403, { error: "Nenhuma sala disponível para limpar." });
+      return;
+    }
+    clearChatRooms(allowed);
+    logStaffAction(staff.account, "limpou chats", `salas=${allowed.join(",")}`);
+    sendJson(res, 200, { ok: true, rooms: allowed });
     return;
   }
 
@@ -2709,6 +2831,8 @@ async function handle(req, res) {
       exp: guest ? session.exp : 0,
       rooms: roomsForSession(session, roomsStore),
       appUpdate: guest ? null : appUpdateForAccount(account),
+      canDownload: guest ? false : programEligibleAccount(account),
+      moderator: Boolean(!guest && account?.role === ROLE_USER && account.moderator),
     };
     if (scoped) {
       payload.room = publicRoom(room);
@@ -3073,7 +3197,10 @@ async function handle(req, res) {
       sendJson(res, 401, { error: "sem sessao" });
       return;
     }
-    if (ownerLocked()) return;
+    if (!programAccountForSession(session)) {
+      sendJson(res, 403, { error: "sem permissao" });
+      return;
+    }
     const file = publisherDownload();
     if (!file) {
       sendJson(res, 404, { error: "programa indisponivel" });

@@ -20,6 +20,7 @@ export function railAfterPinToggle(state) {
 }
 
 export function railAfterEmpty(state) {
-  if (!state?.pinned && !state?.hovering) return state || createRailState();
-  return { pinned: false, hovering: false };
+  const current = state || createRailState();
+  if (!current.pinned && !current.hovering) return current;
+  return { pinned: Boolean(current.pinned), hovering: false };
 }

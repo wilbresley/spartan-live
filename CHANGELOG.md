@@ -1,5 +1,59 @@
 # Changelog
 
+## 02/01/2027 — Correção de tela preta com GIFs desligados
+
+- Corrigido erro de inicialização em `app.js`: `guestGoneTimer` e `guestGifIndex` eram acessados por `paintGifPreference()` antes da declaração quando a preferência local de GIFs estava desligada, derrubando o app antes de `boot()` e deixando a página preta. As declarações foram movidas para antes do bloco de inicialização dos GIFs.
+- Adicionados os novos módulos do frontend (`chat-notify.mjs`, `chat-time.mjs`, `overlay-stack.mjs` e `image-viewer.mjs`) à lista de arquivos estáticos do servidor, evitando 404 na importação e tela preta ao publicar as melhorias.
+- Adicionados testes de regressão para a ordem de inicialização e para todos os imports relativos dos módulos servidos. Suíte do site em **159 testes**.
+
+## 02/01/2027 — Ajustes do chat, visualizador, moderadores e interface
+
+### Chat e avisos
+
+- Texto explicativo do chat com fonte maior (13px) e placeholder simplificado para
+  “Escreva uma mensagem...”.
+- Cabeçalho do chat com três botões: ativar/desativar avisos por 12h, **?** (modal
+  “Sobre o chat” com tempos, limites, formatos e atalhos) e fechar.
+- Aviso de nova mensagem no canto superior esquerdo, em faixa própria abaixo do aviso de
+  live (sem sobreposição nem empurrão): aparece por 10s, tem cooldown de 15s contado do
+  início e ignora mensagens do intervalo, sem fila; clicar abre o chat. Não notifica na
+  carga inicial, em mensagem própria nem com o chat aberto. O sino do chat pausa os
+  avisos por 12h via `localStorage` e retoma sozinho.
+- Mensagem de hoje mostra `HH:mm`; de dias anteriores mostra `dd/mm/aaaa - HH:mm`.
+- Administrador e moderador podem limpar chats; o moderador só limpa salas a que tem
+  acesso.
+
+### Visualizador de imagens
+
+- Visualizador compartilhado para o ícone do projeto e anexos do chat, sem corte, com
+  palco proporcional quase em tela cheia (`94vw × 88dvh`), imagem pequena no tamanho
+  natural e imagem grande reduzida para caber.
+- Zoom pela roda do mouse (cima aumenta, baixo diminui), arraste quando ampliada e botão
+  `100%` quando há zoom para voltar ao ajuste inicial.
+- Esc funciona em camadas: com imagem ou “Sobre” aberto pelo chat, o primeiro Esc fecha só
+  a camada de cima; o segundo fecha o chat.
+
+### Versão, moderadores e contas
+
+- Aviso de versão e download do `.exe` restritos a contas autenticadas com senha; o
+  servidor barra download, aviso e ack para convidados temporários e permanentes;
+  `GET /api/version` devolve somente a versão. Botão de baixar azul e continuar verde.
+- Cargo adicional de **moderador** (`moderator: boolean` em `users.json`): admin liga/desliga
+  em cada conta comum; moderador lista contas, gera **Nova senha** de contas comuns (nunca
+  admin/outro moderador) e limpa chats das salas acessíveis, sem criar/excluir contas nem
+  mexer em salas, padrões, OBS ou cargos. Revogação vale na hora e ações ficam no log.
+- Botão “Novo link” renomeado para **Nova senha**; lista mostra Admin/Moderador/Usuário.
+- Modal **Padrões do site** alinhado (checkboxes e textos em grade, botões ajustados).
+
+### Interface e executável
+
+- Corrigido o PIN do menu lateral: lista vazia ou repovoada não desafixa mais; só o clique
+  em fixar/desafixar (ou novo navegador) muda a preferência.
+- `.exe`: rodapé com versão em faixa própria e centralizada, sem sobrepor os botões;
+  cálculo da área de rolagem desconta o rodapé, usa melhor o espaço vertical e não cria
+  barras no tamanho padrão.
+- Testes: **158 do site** e **68 do programa**. Versão mantida em `1.0.0` (sem release).
+
 ## 02/01/2027 — Rodada 3: versão 1.0.0, Chat temporário, clipe e visual
 
 ### Versão e avisos

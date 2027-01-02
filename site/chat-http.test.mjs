@@ -165,6 +165,10 @@ test("frontend novo: HTML do chat/versão/lightbox e módulos/estáticos servido
     }
     for (const [target, type] of [
       ["/chat-ui.mjs", "text/javascript"],
+      ["/chat-notify.mjs", "text/javascript"],
+      ["/chat-time.mjs", "text/javascript"],
+      ["/overlay-stack.mjs", "text/javascript"],
+      ["/image-viewer.mjs", "text/javascript"],
       ["/spartan-taskbar.png", "image/png"],
       ["/vendor/marked.js", "text/javascript"],
       ["/vendor/purify.min.js", "text/javascript"],
@@ -175,22 +179,50 @@ test("frontend novo: HTML do chat/versão/lightbox e módulos/estáticos servido
       assert.equal(res.status, 200, target);
       assert.match(String(res.headers["content-type"] || ""), new RegExp(type));
     }
+    const seen = new Set();
+    async function checkImports(target) {
+      if (seen.has(target)) return;
+      seen.add(target);
+      const res = await ask(server, { path: target });
+      assert.equal(res.status, 200, target);
+      assert.match(String(res.headers["content-type"] || ""), /text\/javascript/);
+      for (const match of res.raw.matchAll(/\bfrom\s+["']\.\/([^"']+)["']/g)) {
+        await checkImports(`/${match[1]}`);
+      }
+    }
+    await checkImports("/app.js");
   } finally {
     server.close();
   }
 });
 
-test("versão: endpoint público, aviso ao usuário, ack uma vez e guest/admin sem aviso", async () => {
+test("versão: endpoint público sem link, aviso e download só para contas com senha", async () => {
   const server = await listen();
   try {
     const version = await ask(server, { path: "/api/version" });
     assert.equal(version.status, 200);
-    assert.equal(version.json.version, "1.0.0");
-    assert.equal(version.json.download, "/download/SpartanLive.exe");
+    assert.deepEqual(version.json, { version: "1.0.0" });
+
+    const anonNotice = await ask(server, { path: "/api/version/notice" });
+    assert.equal(anonNotice.status, 401);
+    const anonAck = await ask(server, {
+      method: "POST",
+      path: "/api/version/ack",
+      body: JSON.stringify({ version: "1.0.0" }),
+    });
+    assert.equal(anonAck.status, 401);
+    const anonDownload = await ask(server, { path: "/download/SpartanLive.exe" });
+    assert.equal(anonDownload.status, 401);
 
     const { cookie, json } = await login(server, "ana", "senha-boa-123");
     assert.equal(json.appUpdate.version, "1.0.0");
     assert.equal(json.appUpdate.show, true);
+    assert.equal(json.canDownload, true);
+    assert.equal(json.moderator, false);
+
+    const me = await ask(server, { path: "/api/me", cookie });
+    assert.equal(me.json.canDownload, true);
+    assert.equal(me.json.moderator, false);
 
     const notice = await ask(server, { path: "/api/version/notice", cookie });
     assert.equal(notice.status, 200);
@@ -210,9 +242,21 @@ test("versão: endpoint público, aviso ao usuário, ack uma vez e guest/admin s
     assert.equal(again.json.appUpdate.show, false);
 
     const admin = await login(server, "spartan", "senha-admin-123");
-    assert.equal(admin.json.appUpdate, null);
+    assert.equal(admin.json.appUpdate.version, "1.0.0");
+    assert.equal(admin.json.appUpdate.show, true);
+    assert.equal(admin.json.canDownload, true);
     const adminNotice = await ask(server, { path: "/api/version/notice", cookie: admin.cookie });
-    assert.equal(adminNotice.json.show, false);
+    assert.equal(adminNotice.status, 200);
+    assert.equal(adminNotice.json.show, true);
+    const adminAck = await ask(server, {
+      method: "POST",
+      path: "/api/version/ack",
+      cookie: admin.cookie,
+      body: JSON.stringify({ version: "1.0.0" }),
+    });
+    assert.equal(adminAck.status, 200);
+    const adminAfter = await ask(server, { path: "/api/version/notice", cookie: admin.cookie });
+    assert.equal(adminAfter.json.show, false);
   } finally {
     server.close();
   }

@@ -17,6 +17,20 @@ export function roleLabel(role) {
   return role === ROLE_ADMIN ? "Admin" : "Usuário";
 }
 
+export function accountRoleLabel(user) {
+  if (user?.role === ROLE_ADMIN) return "Admin";
+  if (user?.moderator) return "Moderador";
+  return "Usuário";
+}
+
+export function moderatorResetBlocked(user, viewerIsAdmin) {
+  if (viewerIsAdmin) return "";
+  if (!user) return "Conta inválida.";
+  if (user.role === ROLE_ADMIN) return "Moderador não pode gerar senha de admin.";
+  if (user.moderator) return "Moderador não pode gerar senha de outro moderador.";
+  return "";
+}
+
 /** dd/mm do vencimento do convite (hora local, que é o que o admin enxerga). */
 export function shortDate(exp) {
   const date = new Date(Number(exp));
@@ -42,12 +56,16 @@ export function userState(user, now = Date.now()) {
   return { kind: "waiting", label: "convite vencido" };
 }
 
+function accountRank(user) {
+  if (user?.role === ROLE_ADMIN) return 0;
+  return user?.moderator ? 1 : 2;
+}
+
 export function sortUsers(users) {
   const list = Array.isArray(users) ? users.filter((row) => row && typeof row.user === "string") : [];
   return [...list].sort((a, b) => {
-    const aAdmin = a.role === ROLE_ADMIN ? 0 : 1;
-    const bAdmin = b.role === ROLE_ADMIN ? 0 : 1;
-    if (aAdmin !== bAdmin) return aAdmin - bAdmin;
+    const rank = accountRank(a) - accountRank(b);
+    if (rank !== 0) return rank;
     return a.user.localeCompare(b.user, "pt-BR");
   });
 }
@@ -76,7 +94,7 @@ export const MESSAGE_SHORT = "short";
 
 /**
  * Texto pronto para mandar por WhatsApp, com o link dentro.
- * invite = conta nova (primeiro acesso); reset = link novo de quem perdeu a senha;
+ * invite = conta nova (primeiro acesso); reset = nova senha de quem perdeu a senha;
  * short = duas linhas, para o terminal ou para quem já conhece o site.
  * Sem site, as linhas que repetem o endereço saem fora; sem nome ou link, "".
  */

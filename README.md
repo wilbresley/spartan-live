@@ -56,10 +56,14 @@ flowchart LR
   quem está assistindo.
 - **Chat temporário por sala:** mensagens com Markdown/HTML colado renderizados com
   segurança, emojis preservados, até 5.000 caracteres e 3 imagens de 15 MB; cada mensagem
-  expira sozinha em 6h, nada vai para backup e o admin pode limpar tudo.
-- **Versão visível:** o `.exe` mostra `Versão 1.0.0` no canto inferior e avisa a cada
+  expira sozinha em 6h, nada vai para backup. Tem botão de avisos (pausa 12h), modal
+  “Sobre”, datas em mensagens antigas, aviso de nova mensagem sem sobrepor o de live e
+  moderadores podem gerar novas senhas e limpar chats das salas a que têm acesso.
+- **Versão visível:** o `.exe` mostra `Versão 1.0.0` centralizado no rodapé e avisa a cada
   abertura quando o site tem uma versão mais nova; contas com senha recebem o aviso uma
-  vez por versão até confirmar.
+  vez por versão até confirmar. Convidados nunca veem o aviso nem baixam o programa.
+- **Imagens em tela grande:** clicar no ícone do projeto ou em uma imagem do chat abre o
+  visualizador compartilhado, com zoom pela roda do mouse, arraste e botão `100%`.
 
 Stack principal: **Node.js 26.15.1** no site, **MediaMTX 1.23.0** no motor, **hls.js
 1.7.5** no player e **Python 3.14.11 + PySide6 6.12.1 + FFmpeg 9.1** no `SpartanLive.exe`.
@@ -137,7 +141,7 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
   proxy mudar de host ou o domínio passar pela Cloudflare.
 - A senha inicial do admin fica somente em `/app/data/admin-inicial.txt` (`0600`), sem
   cópia no log, e é apagada quando a senha é definida.
-- Testes: **149 do site** e **68 do programa**, com CI no GitHub Actions.
+- Testes: **159 do site** e **68 do programa**, com CI no GitHub Actions.
 
 ---
 

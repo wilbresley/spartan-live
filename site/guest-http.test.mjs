@@ -192,6 +192,25 @@ test("um convite por vez, o convidado assiste e o link morto fica cinza", async 
 
     const download = await ask(server, { path: "/download/SpartanLive.exe", cookie: guest });
     assert.equal(download.status, 401);
+    const permDownload = await ask(server, { path: "/download/SpartanLive.exe", cookie: permGuest });
+    assert.equal(permDownload.status, 401);
+    const permHead = await ask(server, { method: "HEAD", path: "/download/SpartanLive.exe", cookie: permGuest });
+    assert.equal(permHead.status, 401);
+    const permMeAgain = await ask(server, { path: "/api/me", cookie: permGuest });
+    assert.equal(permMeAgain.json.canDownload, false);
+    const tempMe = await ask(server, { path: "/api/me", cookie: guest });
+    assert.equal(tempMe.json.canDownload, false);
+    const tempNotice = await ask(server, { path: "/api/version/notice", cookie: guest });
+    assert.equal(tempNotice.status, 401);
+    const permNotice = await ask(server, { path: "/api/version/notice", cookie: permGuest });
+    assert.equal(permNotice.status, 401);
+    const tempAck = await ask(server, {
+      method: "POST",
+      path: "/api/version/ack",
+      cookie: guest,
+      body: JSON.stringify({ version: "1.0.0" }),
+    });
+    assert.equal(tempAck.status, 401);
 
     const revokedTemp = await ask(server, {
       method: "POST",

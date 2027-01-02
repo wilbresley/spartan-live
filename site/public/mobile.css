@@ -478,6 +478,13 @@ body.view-mobile .arrival-toast {
   max-width: none;
 }
 
+body.view-mobile .chat-toast {
+  top: calc(116px + env(safe-area-inset-top));
+  left: 10px;
+  right: 10px;
+  max-width: none;
+}
+
 /* Contas de acesso (admin) no celular: alvos grandes e linha empilhada. */
 @media (max-width: 520px) {
   #users-pop { padding: 10px; }

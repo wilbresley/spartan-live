@@ -32,10 +32,15 @@ test("grid vazio com gente online força a lista aberta mesmo sem mouse", () => 
   assert.equal(visualRailOpen(closed, { forceOpen: false }), false);
 });
 
-test("sem ninguém a lista volta ao compacto e perde o fixar", () => {
-  const open = railAfterPinToggle(railAfterHover(closed, true));
-  const hidden = railAfterEmpty(open);
-  assert.equal(visualRailOpen(hidden), false);
-  assert.equal(hidden.pinned, false);
+test("sem ninguém o hover fecha, mas o fixar continua ligado", () => {
+  const hovered = railAfterHover(closed, true);
+  const hidden = railAfterEmpty(hovered);
+  assert.deepEqual(hidden, closed);
   assert.equal(railAfterEmpty(closed), closed);
+
+  const pinned = railAfterPinToggle(closed);
+  const stillPinned = railAfterEmpty(pinned);
+  assert.equal(stillPinned.pinned, true);
+  assert.equal(visualRailOpen(stillPinned), true);
+  assert.equal(stillPinned.hovering, false);
 });

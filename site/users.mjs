@@ -265,6 +265,7 @@ export function publicUser(user, now = Date.now()) {
   return {
     user: user?.user || "",
     role: user?.role === ROLE_ADMIN ? ROLE_ADMIN : ROLE_USER,
+    moderator: user?.role !== ROLE_ADMIN && Boolean(user?.moderator),
     hasPassword: Boolean(user?.hash),
     mustChange: Boolean(user?.mustChange),
     createdAt: Number(user?.createdAt || 0),
@@ -372,6 +373,7 @@ export function createUser(store, name, {
   const record = {
     user,
     role: role === ROLE_ADMIN ? ROLE_ADMIN : ROLE_USER,
+    moderator: false,
     mustChange: false,
     createdAt: now,
     passwordAt: 0,
@@ -407,6 +409,16 @@ export function setUserRooms(store, name, rooms, now = Date.now()) {
   if (!Array.isArray(rooms)) return { store, error: "Lista de salas inválida.", status: 400 };
   user.rooms = sanitizeRoomIds(rooms);
   user.roomsAt = now;
+  return { store, user };
+}
+
+export function setUserModerator(store, name, moderator) {
+  const user = findUser(store, name);
+  if (!user) return { store, error: "usuário não encontrado", status: 404 };
+  if (user.role === ROLE_ADMIN) {
+    return { store, error: "O admin já tem todas as permissões.", status: 409 };
+  }
+  user.moderator = Boolean(moderator);
   return { store, user };
 }
 
@@ -448,9 +460,11 @@ function normalizeRecord(raw, fallbackNow) {
   if (!raw || typeof raw !== "object") return null;
   const user = normalizeUserName(raw.user);
   if (!validUserName(user)) return null;
+  const role = raw.role === ROLE_ADMIN ? ROLE_ADMIN : ROLE_USER;
   const record = {
     user,
-    role: raw.role === ROLE_ADMIN ? ROLE_ADMIN : ROLE_USER,
+    role,
+    moderator: role !== ROLE_ADMIN && raw.moderator === true,
     mustChange: Boolean(raw.mustChange),
     createdAt: Number(raw.createdAt) || fallbackNow,
     passwordAt: Number(raw.passwordAt) || 0,

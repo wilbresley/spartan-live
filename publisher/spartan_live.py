@@ -5570,7 +5570,15 @@ def load_square_icon(path, size):
 
 DEFAULT_WIDTH = 580
 DEFAULT_HEIGHT = 840
+CAPTION_HEIGHT = 34
+FOOTER_HEIGHT = 22
+ROOT_TOP = 1
+ROOT_BOTTOM = 6
 RESIZE_GRIP = 6
+
+
+def scroll_chrome_height():
+    return CAPTION_HEIGHT + FOOTER_HEIGHT + ROOT_TOP + ROOT_BOTTOM
 
 
 def scroll_bars_needed(view_w, view_h, base_w=DEFAULT_WIDTH, base_h=DEFAULT_HEIGHT):
@@ -5711,9 +5719,10 @@ class _ContentWidget(QWidget):
             layout.activate()
             hint = layout.sizeHint()
             minimum = layout.minimumSize()
-            # minimumSize ignora o stretch: senão a janela nasce maior que o formulário.
+            # minimumSize ignora o stretch: a janela usa a sobra para afastar as ações,
+            # mas nunca precisa nascer maior que o mínimo real do formulário.
             width = max(DEFAULT_WIDTH - 12, hint.width(), minimum.width())
-            height = max(DEFAULT_HEIGHT - 44, minimum.height())
+            height = min(hint.height(), minimum.height()) if minimum.height() > 0 else hint.height()
             if width > 0 and height > 0:
                 return QSize(width, height)
         return QSize(DEFAULT_WIDTH - 12, DEFAULT_HEIGHT - 44)
@@ -5722,7 +5731,7 @@ class _ContentWidget(QWidget):
         return self.sizeHint()
 
     def winfo_reqheight(self):
-        return max(DEFAULT_HEIGHT - 44, self.sizeHint().height())
+        return self.sizeHint().height()
 
     def winfo_height(self):
         return self.height()
@@ -6072,7 +6081,8 @@ class App(QWidget):
 
     def _caption(self, root_layout):
         bar = QWidget(self)
-        bar.setFixedHeight(34)
+        bar.setFixedHeight(CAPTION_HEIGHT)
+        self._caption_bar = bar
         bar.setStyleSheet(f"background-color: {self.bg};")
         hbox = QHBoxLayout(bar)
         hbox.setContentsMargins(8, 0, 0, 0)
@@ -6329,7 +6339,7 @@ class App(QWidget):
 
     def _build(self):
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(6, 1, 6, 6)
+        root_layout.setContentsMargins(6, ROOT_TOP, 6, ROOT_BOTTOM)
         root_layout.setSpacing(0)
         self._caption(root_layout)
 
@@ -6371,15 +6381,16 @@ class App(QWidget):
 
         self.version_label = QLabel(f"Versão {app_version()}", self)
         self.version_label.setFont(QFont("Segoe UI", 8))
-        self.version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.version_label.setStyleSheet(f"color: {self.muted}; padding: 1px 12px 5px 0;")
+        self.version_label.setFixedHeight(FOOTER_HEIGHT)
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.version_label.setStyleSheet(f"color: {self.muted}; padding: 0px;")
         root_layout.addWidget(self.version_label, 0)
 
         self.content = _ContentWidget()
         self.content.setStyleSheet(f"background-color: {self.bg};")
         self._content_layout = QVBoxLayout(self.content)
-        self._content_layout.setContentsMargins(18, 2, 18, 8)
-        self._content_layout.setSpacing(6)
+        self._content_layout.setContentsMargins(18, 2, 18, 12)
+        self._content_layout.setSpacing(7)
         self.scroll_area.setWidget(self.content)
 
         self._need_x = False
@@ -6812,12 +6823,12 @@ class App(QWidget):
             return
         natural = self.content.sizeHint()
         base_w = max(DEFAULT_WIDTH - 12, int(natural.width()))
-        base_h = max(DEFAULT_HEIGHT - 44, int(natural.height()))
+        base_h = max(1, int(natural.height()))
         ms = getattr(self, "_manual_size", None)
         eff_w = int(w) if isinstance(w, (int, float)) else (ms[0] if ms else self.width())
         eff_h = int(h) if isinstance(h, (int, float)) else (ms[1] if ms else self.height())
         total_w = max(1, eff_w - 12)
-        total_h = max(1, eff_h - 41)
+        total_h = max(1, eff_h - scroll_chrome_height())
         bar = 12
         need_x, need_y = scroll_bars_needed(total_w, total_h, base_w, base_h)
         for _ in range(2):

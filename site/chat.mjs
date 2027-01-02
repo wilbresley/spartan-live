@@ -251,6 +251,30 @@ export function clearAll(now = Date.now()) {
   cleanupExpired(now);
 }
 
+export function clearRooms(roomIds, now = Date.now()) {
+  const wanted = new Set((Array.isArray(roomIds) ? roomIds : []).map(String));
+  for (const roomId of wanted) {
+    const list = rooms.get(roomId) || [];
+    for (const message of list) {
+      for (const item of message.attachments || []) {
+        const meta = attachments.get(item.id);
+        if (meta) {
+          removeFile(meta.path);
+          attachments.delete(item.id);
+        }
+      }
+    }
+    for (const [id, upload] of [...pending.entries()]) {
+      if (upload.roomId !== roomId) continue;
+      removeFile(upload.path);
+      pending.delete(id);
+    }
+    rooms.delete(roomId);
+  }
+  if (wanted.size > 0) epoch = crypto.randomBytes(6).toString("hex");
+  cleanupExpired(now);
+}
+
 export function sweep(now = Date.now()) {
   cleanupExpired(now);
 }
