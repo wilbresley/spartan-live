@@ -99,16 +99,31 @@ test("link vencido ou inventado não define senha", () => {
   assert.equal(redeemFirstAccess(store, "", "senha-boa-123", 10_000).error !== undefined, true);
 });
 
-test("senha fraca não passa e a senha não pode ser o nome do usuário", () => {
-  assert.match(checkPassword("jardelzinho", "curta"), /8 caracteres/);
-  assert.match(checkPassword("jardelzinho", "jardelzinho"), /nome de usuário/);
-  assert.match(checkPassword("jardel", "Mudar@123"), /fácil de adivinhar/);
+test("senha fraca não passa e a senha não pode ser ou conter o nome do usuário", () => {
+  assert.match(checkPassword("jardelzinho", "curta"), /12 caracteres/);
+  assert.match(checkPassword("jardelzinho", "onze-letras"), /12 caracteres/);
+  assert.match(checkPassword("jardel", "jardel-123456"), /nome de usuário/);
+  assert.match(checkPassword("admin_muito_longo", "admin_muito_longo"), /nome de usuário/);
+  assert.match(checkPassword("jardel", "minha-jardel-123"), /nome de usuário/);
+  assert.match(checkPassword("jardel", "spartanadmin"), /fácil de adivinhar/);
+  assert.match(checkPassword("jardel", "senha1234567"), /fácil de adivinhar/);
   assert.equal(checkPassword("jardel", "senha-boa-123"), "");
   const store = storeWithAdmin();
   const made = createUser(store, "jardel", { now: 1_000 });
   const weak = redeemFirstAccess(store, made.token, "Mudar@123", 2_000);
   assert.equal(weak.status, 400);
   assert.equal(weak.user, undefined);
+});
+
+test("senha antiga de 8 caracteres continua entrando; a nova política vale só ao definir outra", () => {
+  const store = storeWithAdmin();
+  const admin = findUser(store, "spartan");
+  Object.assign(admin, hashPassword("abc12345"), { mustChange: false });
+  assert.equal(verifyUserLogin(store, "spartan", "abc12345", 3_000).ok, true);
+  assert.match(checkPassword("spartan", "abc12345"), /12 caracteres/);
+  assert.equal(setUserPassword(store, "spartan", "abc12345", 4_000).status, 400);
+  assert.equal(setUserPassword(store, "spartan", "senha-nova-123", 4_000).error, undefined);
+  assert.equal(verifyUserLogin(store, "spartan", "senha-nova-123", 5_000).ok, true);
 });
 
 test("redefinir apaga a senha antiga, mata a marca e emite link novo", () => {

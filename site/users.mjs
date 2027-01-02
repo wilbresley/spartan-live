@@ -22,20 +22,29 @@ export const FIRST_ACCESS_PAGE = "/p/";
 export const OBS_KEY_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const OBS_KEY_MIN_TTL_MS = 60 * 60 * 1000;
 export const OBS_KEY_MAX_TTL_MS = 366 * 24 * 60 * 60 * 1000;
-export const MIN_PASSWORD = 8;
+export const MIN_PASSWORD = 12;
 export const MAX_PASSWORD = 128;
-// Senhas que qualquer um tenta primeiro. A lista é curta de propósito: ela pega o
-// óbvio, não substitui uma senha boa.
+// Senhas que qualquer um tenta primeiro. A lista pega o óbvio e padrões comuns;
+// comprimento + blocklist protege mais que exigir símbolo/maiúscula.
 const BLOCKED = new Set([
   "spartanadmin",
   "mudar@123",
   "mudar123",
+  "mudar1234",
   "senha123",
+  "senha1234",
   "password",
+  "password123",
   "12345678",
   "123456789",
+  "1234567890",
+  "123456789012",
   "admin123",
+  "admin1234",
+  "spartan123",
   "qwerty123",
+  "qwertyuiop",
+  "senha1234567",
 ]);
 
 export function normalizeUserName(raw) {
@@ -274,8 +283,12 @@ export function checkPassword(userName, plain) {
   const text = String(plain || "");
   if (text.length < MIN_PASSWORD) return `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.`;
   if (text.length > MAX_PASSWORD) return `A senha não pode passar de ${MAX_PASSWORD} caracteres.`;
-  if (text.toLowerCase() === normalizeUserName(userName)) return "A senha não pode ser o seu nome de usuário.";
-  if (BLOCKED.has(text.toLowerCase())) return "Essa senha é fácil de adivinhar. Escolha outra.";
+  const name = normalizeUserName(userName);
+  const lower = text.toLowerCase();
+  if (lower === name || (name.length >= 4 && lower.includes(name))) {
+    return "A senha não pode ser ou conter o seu nome de usuário.";
+  }
+  if (BLOCKED.has(lower)) return "Essa senha é fácil de adivinhar. Escolha outra.";
   return "";
 }
 

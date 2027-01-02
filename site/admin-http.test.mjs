@@ -124,7 +124,7 @@ test("admin cria usuario, o link abre a pagina e o primeiro acesso entra no site
     const done = await ask(server, {
       method: "POST",
       path: "/api/first-access",
-      body: JSON.stringify({ t: token, password: "senha-do-jardel", again: "senha-do-jardel" }),
+      body: JSON.stringify({ t: token, password: "senha-boa-123", again: "senha-boa-123" }),
     });
     assert.equal(done.status, 200);
     assert.equal(done.json.user, "jardel");
@@ -149,7 +149,7 @@ test("usuario comum nao administra e a lista nao devolve hash nem token", async 
   const server = await listen();
   try {
     const admin = await login(server, "spartan", "senha-do-admin");
-    const user = await login(server, "jardel", "senha-do-jardel");
+    const user = await login(server, "jardel", "senha-boa-123");
     assert.equal(user.status, 200);
 
     const denied = await ask(server, { path: "/api/admin/users", cookie: user.cookie });
@@ -169,7 +169,7 @@ test("usuario comum nao administra e a lista nao devolve hash nem token", async 
     const text = JSON.stringify(list.json);
     assert.equal(text.includes("salt"), false);
     assert.equal(text.includes("hash"), false);
-    assert.equal(text.includes("senha-do-jardel"), false);
+    assert.equal(text.includes("senha-boa-123"), false);
 
     assert.equal((await ask(server, { path: "/api/admin/users" })).status, 401, "sem sessao nao lista");
   } finally {
@@ -249,9 +249,9 @@ test("excluir usuario derruba a sessao e o publish, e o admin nao se exclui", as
     await ask(server, {
       method: "POST",
       path: "/api/first-access",
-      body: JSON.stringify({ t: made.json.path.slice(3), password: "senha-do-beto", again: "senha-do-beto" }),
+      body: JSON.stringify({ t: made.json.path.slice(3), password: "senha-firme-123", again: "senha-firme-123" }),
     });
-    const beto = await login(server, "beto", "senha-do-beto");
+    const beto = await login(server, "beto", "senha-firme-123");
     assert.equal(beto.status, 200);
 
     const removed = await ask(server, {
@@ -263,10 +263,10 @@ test("excluir usuario derruba a sessao e o publish, e o admin nao se exclui", as
     assert.equal(removed.status, 200);
     assert.equal((await ask(server, { path: "/api/me", cookie: beto.cookie })).status, 401);
     assert.equal(
-      (await mtxAuth(server, { action: "publish", user: "beto", password: "senha-do-beto", path: "beto" })).status,
+      (await mtxAuth(server, { action: "publish", user: "beto", password: "senha-firme-123", path: "beto" })).status,
       401,
     );
-    assert.equal((await login(server, "beto", "senha-do-beto")).status, 401);
+    assert.equal((await login(server, "beto", "senha-firme-123")).status, 401);
 
     const self = await ask(server, {
       method: "POST",
@@ -326,17 +326,17 @@ test("o motor entra com segredo: publicar exige conta valida, ler basta a conta 
     await ask(server, {
       method: "POST",
       path: "/api/first-access",
-      body: JSON.stringify({ t: made.json.path.slice(3), password: "senha-do-caio", again: "senha-do-caio" }),
+      body: JSON.stringify({ t: made.json.path.slice(3), password: "senha-forte-123", again: "senha-forte-123" }),
     });
-    const publishOk = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-do-caio", path: "caio" });
+    const publishOk = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-forte-123", path: "caio" });
     assert.equal(publishOk.status, 200);
     const publishWrongPassword = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-errada", path: "caio" });
     assert.equal(publishWrongPassword.status, 401);
-    const publishOtherPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-do-caio", path: "ana" });
+    const publishOtherPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-forte-123", path: "ana" });
     assert.equal(publishOtherPath.status, 401, "a conta so publica no proprio caminho");
-    const publishUpperPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-do-caio", path: "Caio" });
+    const publishUpperPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-forte-123", path: "Caio" });
     assert.equal(publishUpperPath.status, 401, "caminho e sempre minusculo");
-    const publishNoPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-do-caio" });
+    const publishNoPath = await mtxAuth(server, { action: "publish", user: "caio", password: "senha-forte-123" });
     assert.equal(publishNoPath.status, 401, "sem caminho nao publica");
   } finally {
     server.close();

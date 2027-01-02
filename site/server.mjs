@@ -136,6 +136,15 @@ const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const OBS_SESSIONS_FILE = path.join(DATA_DIR, "obs-sessions.json");
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
 const THUMB_MAX = 1_500_000;
+
+function ensureDataDir() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.chmodSync(DATA_DIR, 0o700);
+  } catch {
+    /* volume sem permissão POSIX: mantém como está */
+  }
+}
 const thumbMiss = new Map();
 const stoppedUntil = new Map();
 const switchingUntil = new Map();
@@ -1013,6 +1022,26 @@ function isHttpsRequest(req) {
   if (!trustedProxy(req.socket.remoteAddress)) return false;
   const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
   return proto === "https";
+}
+
+function requestHostForOrigin(req) {
+  const forwarded = String(req.headers["x-forwarded-host"] || "");
+  const source = trustedProxy(req.socket.remoteAddress) && forwarded ? forwarded : String(req.headers.host || "");
+  return source.split(",")[0].trim().toLowerCase().replace(/\.$/, "");
+}
+
+// CSRF em profundidade: navegador manda Origin nos POSTs; clientes nativos
+// (.exe, OBS, curl) não mandam e continuam liberados. Só rejeita quando o
+// Origin existe e não bate com o host/protocolo confiável da requisição.
+function originAllowed(req) {
+  const raw = req.headers.origin;
+  if (raw === undefined || raw === "") return true;
+  const origin = String(raw).trim().toLowerCase().replace(/\/+$/, "");
+  if (!origin || origin === "null") return false;
+  const host = requestHostForOrigin(req);
+  if (!host) return false;
+  const expected = `${isHttpsRequest(req) ? "https" : "http"}://${host}`;
+  return origin === expected;
 }
 
 function cookieHeader(token, req, clear = false, maxAgeSeconds = SESSION_MS / 1000) {
@@ -2300,6 +2329,11 @@ async function handle(req, res) {
     return;
   }
 
+  if (req.method === "POST" && pathname !== "/api/mtx-auth" && !originAllowed(req)) {
+    sendJson(res, 403, { error: "origem nao permitida" });
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/health") {
     if (!abuseGate(req, res, "health")) return;
     sendJson(res, 200, { ok: true, motor: await motorIsUp() });
@@ -2923,6 +2957,7 @@ if (isMain) {
     console.error("SESSION_SECRET e MTX_AUTH_SECRET precisam ter ao menos 32 caracteres.");
     process.exit(1);
   }
+  ensureDataDir();
   const server = http.createServer(onRequest);
   server.requestTimeout = 120000;
   server.headersTimeout = 15000;

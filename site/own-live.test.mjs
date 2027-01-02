@@ -40,7 +40,7 @@ setUserPassword(store, "spartan", "senha-do-admin", 2);
 createUser(store, "ana", { now: 1 });
 setUserPassword(store, "ana", "senha-da-ana", 2);
 createUser(store, "beto", { now: 1 });
-setUserPassword(store, "beto", "senha-do-beto", 2);
+setUserPassword(store, "beto", "senha-firme-123", 2);
 saveUsers(path.join(dataDir, "users.json"), store);
 saveRooms(path.join(dataDir, "rooms.json"), emptyRoomStore());
 
@@ -84,7 +84,7 @@ test("própria live recebe you e a pessoa se identifica como Você na audiência
   try {
     const ana = await login("ana", "senha-da-ana");
     const spartan = await login("spartan", "senha-do-admin");
-    const beto = await login("beto", "senha-do-beto");
+    const beto = await login("beto", "senha-firme-123");
 
     const anaStreams = await ask({ target: "/api/streams", cookie: ana });
     assert.equal(anaStreams.status, 200);

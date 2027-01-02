@@ -112,6 +112,11 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
 - `.env`, `motor/mediamtx.yml`, `publisher/publish.json` e os dados de contas ficam fora
   do git; cada instalação gera seus próprios segredos.
 - As senhas são guardadas com scrypt; as sessões são assinadas e caem ao trocar a senha.
+  Senhas novas exigem **12+ caracteres**, fora de uma lista de senhas óbvias e sem conter
+  o nome da conta; senhas antigas continuam funcionando até serem trocadas.
+- POSTs de navegador com `Origin` de outro site são recusados; clientes nativos (`.exe`,
+  OBS) sem `Origin` continuam funcionando. A pasta de dados fica `0700` e os arquivos
+  sensíveis `0600`.
 - A chave OBS é uma credencial de publicação: fica criptografada para o dono usar
   **Visualizar**, tem validade configurável e pode ser revogada a qualquer momento.
 - Para transmitir de fora, use **RTMPS na 1936**. A porta 1935 sem criptografia fica só
@@ -122,7 +127,7 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
   proxy mudar de host ou o domínio passar pela Cloudflare.
 - A senha inicial do admin fica somente em `/app/data/admin-inicial.txt` (`0600`), sem
   cópia no log, e é apagada quando a senha é definida.
-- Testes: **140 do site** e **66 do programa**, com CI no GitHub Actions.
+- Testes: **142 do site** e **66 do programa**, com CI no GitHub Actions.
 
 ---
 

@@ -191,6 +191,42 @@ test("HLS tem limite próprio por sessão e devolve 429 sem chamar o motor", asy
   }
 });
 
+test("POST com Origin cruzado é recusado, sem Origin passa e mtx-auth é isento", async () => {
+  const server = await listen();
+  try {
+    const { port } = server.address();
+    const same = await ask(server, {
+      method: "POST",
+      path: "/api/login",
+      headers: { origin: `http://127.0.0.1:${port}` },
+      body: "{}",
+    });
+    assert.equal(same.status, 401, "Origin do próprio host chega ao login");
+
+    const cross = await ask(server, {
+      method: "POST",
+      path: "/api/login",
+      headers: { origin: "https://evil.example" },
+      body: "{}",
+    });
+    assert.equal(cross.status, 403);
+    assert.equal(cross.json?.error, "origem nao permitida");
+
+    const noOrigin = await ask(server, { method: "POST", path: "/api/login", body: "{}" });
+    assert.equal(noOrigin.status, 401, "cliente nativo sem Origin continua passando");
+
+    const mtx = await ask(server, {
+      method: "POST",
+      path: "/api/mtx-auth?secret=teste-motor-seguranca",
+      headers: { origin: "https://evil.example" },
+      body: JSON.stringify({ action: "read", user: "site", password: "leitura" }),
+    });
+    assert.equal(mtx.status, 200, "mtx-auth interno não é bloqueado por Origin");
+  } finally {
+    server.close();
+  }
+});
+
 test("JSON nulo/array é recusado com 400 e página HTML recebe CSP completa", async () => {
   const server = await listen();
   try {

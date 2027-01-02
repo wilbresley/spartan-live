@@ -105,7 +105,7 @@ export function accountMessage(kind, { name = "", link = "", site = "" } = {}) {
   return [
     `Oi, ${who}! 👋`,
     "Criei seu acesso ao *Spartan Live*, a página onde a gente transmite a tela do jogo ao vivo — você abre no navegador e assiste, sem instalar nada.",
-    `*Login:* ${login}\n*Senha:* você escolhe agora, no link abaixo (mínimo 8 caracteres).`,
+    `*Login:* ${login}\n*Senha:* você escolhe agora, no link abaixo (mínimo 12 caracteres).`,
     `👉 ${url}`,
     base
       ? "O link de primeiro acesso vale *24 horas* e só abre *uma vez*. Se vencer, me pede outro.\n" +

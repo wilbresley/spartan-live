@@ -37,7 +37,7 @@ function seed() {
   setUserPassword(store, "ana", "senha-da-ana", 2);
   setUserRooms(store, "ana", ["principal", "rpg"], 3);
   createUser(store, "beto", { now: 1 });
-  setUserPassword(store, "beto", "senha-do-beto", 2);
+  setUserPassword(store, "beto", "senha-firme-123", 2);
   saveUsers(USERS_FILE, store);
 
   const rooms = emptyRoomStore();
@@ -218,7 +218,7 @@ test("conta gera chave, recebe as duas opções e publica no próprio nome", asy
     });
     assert.equal(wrongRoom.status, 401);
 
-    const beto = await login(server, "beto", "senha-do-beto");
+    const beto = await login(server, "beto", "senha-firme-123");
     const betoKey = await ask(server, {
       method: "POST",
       target: "/api/obs/key",
@@ -354,7 +354,7 @@ test("admin lista e revoga chaves sem ver o segredo e não publica", async () =>
   const server = await listen();
   try {
     const ana = await login(server, "ana", "senha-da-ana");
-    const beto = await login(server, "beto", "senha-do-beto");
+    const beto = await login(server, "beto", "senha-firme-123");
     const anaKey = await ask(server, { method: "POST", target: "/api/obs/key", cookie: ana.cookie, body: "{}" });
     const betoKey = await ask(server, { method: "POST", target: "/api/obs/key", cookie: beto.cookie, body: "{}" });
     assert.equal(anaKey.status, 200);

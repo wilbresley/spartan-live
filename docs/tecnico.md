@@ -437,7 +437,7 @@ sem acionar o player; convidado não acessa a lista. Todos os botões de copiar 
 
 Cada pessoa tem a própria conta em `users.json`, no volume `spartan-viewer`, com papel de admin ou de usuário. Na instalação nova, o admin é o `VIEWER_USER` (por padrão `spartan`), com senha sorteada e troca obrigatória no primeiro login. Qualquer conta com senha assiste a grade; **Pessoas → Contas de acesso** só abre para o admin. Para dar acesso a uma sala, use **Pessoas → Salas → Membros**; a conta pode estar em várias salas e cai em “sem acesso” se não estiver em nenhuma.
 
-O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsculo, 2 a 24 caracteres, letras, números, `_` e `-`. A conta nasce **sem senha** e não entra no site nem publica até usar o link. O botão **Copiar link** pega o endereço `/p/...`, que vale 24 horas e serve uma vez só: a página pede a senha nova (mínimo 8, diferente do nome da conta e fora da lista de senhas óbvias) e já entra logada.
+O admin cria a conta com o mesmo nome que a pessoa vai usar no programa: minúsculo, 2 a 24 caracteres, letras, números, `_` e `-`. A conta nasce **sem senha** e não entra no site nem publica até usar o link. O botão **Copiar link** pega o endereço `/p/...`, que vale 24 horas e serve uma vez só: a página pede a senha nova (mínimo 12 caracteres, diferente do nome da conta e fora da lista de senhas óbvias) e já entra logada.
 
 Ao lado dele, **Copiar mensagem** copia esse mesmo link dentro de um texto pronto para WhatsApp: na conta nova, explica o que é o site, o login, o prazo do link e que quem também for transmitir baixa o `SpartanLive.exe` dentro do site; no link novo de quem perdeu a senha, avisa que a senha antiga parou de valer e que as sessões abertas caíram. Quem só assiste continua entrando por link de convite (`/v/...`), que não abre transmissão.
 
@@ -452,6 +452,10 @@ Na atualização de um servidor antigo, o `password.json` vira a senha da primei
 ## Segurança
 
 A senha de cada conta é scrypt, com sal próprio, em `users.json`; nas rotas HTTP o cálculo roda de forma assíncrona e conta inexistente paga o mesmo custo, para não congelar o event loop nem vazar nomes por tempo. O cookie de sessão é HttpOnly e carrega o carimbo da senha: trocar ou redefinir a senha derruba as sessões antigas daquela conta. Em HTTPS ele também é Secure.
+
+A política de senha nova exige **12 a 128 caracteres**, recusa senhas da lista de padrões óbvios e recusa senha igual ou que contenha o nome da conta (quando o nome tem 4+ caracteres); não exige símbolo/maiúscula. Ela vale apenas ao definir/trocar/redefinir a senha: contas existentes com senhas curtas continuam entrando com o hash salvo até trocarem a própria senha; não há reset geral.
+
+POSTs de API com `Origin` de outro site recebem 403; se não houver `Origin` (`.exe`, OBS, curl) a requisição segue. `/api/mtx-auth` é isento porque o motor fala direto com o site por dentro do Docker. A pasta `/app/data` é ajustada para `0700` (best effort) e os arquivos sensíveis continuam `0600`.
 
 O rate limit é separado por finalidade e **nunca usa o IP do container do motor/site como chave**: login tem 8 falhas/5 min por IP e 20 falhas/15 min por conta; as rotas do publicador têm 8 falhas/5 min por IP; `/api/mtx-auth` só conta falhas de `publish` por `body.ip` (20/min) e nunca bloqueia `read`/`api` do MediaMTX; o HLS tem token bucket configurável por sessão/IP (`HLS_RATE_PER_SECOND`, `HLS_BURST`, `HLS_IP_RATE_PER_SECOND`, `HLS_IP_BURST`, `HLS_MAX_CONCURRENT`). Requisições públicas/convites e HLS sem sessão têm bucket de abuso próprio. Todos os 429 enviam `Retry-After`.
 
@@ -486,6 +490,6 @@ cd site
 node --test
 ```
 
-Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **140 testes do site** e **66 do programa**.
+Os testes do site sobem um servidor de verdade numa porta livre, com `users.json` e `guest.json` numa pasta temporária, e não tocam no volume do Docker. A suíte do OBS cobre geração/revogação da chave, as duas opções de URL, o caminho da conta, a sala permitida e o compartilhamento. Hoje são **142 testes do site** e **66 do programa**.
 
 Os testes do programa trocam o `log_path` para uma pasta temporária, apagada no fim: o `spartan.log` de `%APPDATA%\SpartanLive` fica intocado, sem as recusas 401/429/500 e os avisos de captura parada que a suíte provoca de propósito.

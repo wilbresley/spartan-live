@@ -1,5 +1,31 @@
 # Changelog
 
+## 02/01/2027 — Rodada 2 de segurança: política de senha, Origin e pasta de dados
+
+### Política de senha
+
+- Mínimo de senha nova subiu de 8 para **12 caracteres** (máximo 128), com lista maior
+  de senhas óbvias e recusa de senha igual ou que contenha o nome da conta (nome com 4+
+  caracteres). Não exige símbolo, número ou maiúscula.
+- A regra vale só na criação/troca/redefinição (`setUserPassword`, primeiro acesso, troca
+  de senha e CLI). Login continua conferindo apenas o hash scrypt salvo: **senhas
+  existentes de 8–11 caracteres continuam funcionando** até o usuário trocá-las; não há
+  reset geral.
+- Textos e `minlength` de `index.html`, `first-access.mjs`, `users-ui.mjs` e
+  `docs/tecnico.md` atualizados para 12.
+
+### CSRF/Origin, permissões e testes
+
+- POSTs de API com `Origin` de outro site recebem 403; requisições sem `Origin` (`.exe`,
+  OBS, curl) seguem normalmente e `/api/mtx-auth` fica isento por ser chamada interna do
+  motor.
+- `/app/data` passa a ser ajustado para `0700` no start (best effort), mantendo arquivos
+  sensíveis `0600`.
+- Testes do site: **142** (novos casos de senha antiga curta, 11/12 caracteres, senha
+  contendo usuário e Origin cruzado); programa Windows segue com **66**.
+- Documentação atualizada: `README.md`, `docs/tecnico.md`, `CHANGELOG.md` e
+  `/etc/nixos/AGENTS.md`/`RESTAURAR.md` no servidor.
+
 ## 28/12/2026 — Segurança, rate limit por cliente, NPM e atualização da stack
 
 ### Rate limit e autenticação

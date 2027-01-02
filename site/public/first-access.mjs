@@ -37,10 +37,10 @@ export function renderFirstAccessPage(user, token, nonce = "") {
     <h1>Primeiro acesso</h1>
     <p>Oi, <b>${name}</b>. Escolha a senha que você vai usar para entrar e para transmitir.</p>
     <label>Senha
-      <input id="senha" type="password" name="new-password" autocomplete="new-password" minlength="8" required>
+      <input id="senha" type="password" name="new-password" autocomplete="new-password" minlength="12" required>
     </label>
     <label>Repetir a senha
-      <input id="senha2" type="password" name="confirm-password" autocomplete="new-password" minlength="8" required>
+      <input id="senha2" type="password" name="confirm-password" autocomplete="new-password" minlength="12" required>
     </label>
     <div class="erro" id="erro" role="alert"></div>
     <button id="enviar" type="submit">Salvar e entrar</button>
