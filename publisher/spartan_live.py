@@ -8,6 +8,7 @@ from ctypes import wintypes
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -19,8 +20,8 @@ import urllib.request
 import winreg
 from urllib.parse import quote
 
-from PySide6.QtCore import Qt, QTimer, QRectF, QPoint, QEvent, QObject, QSize, Signal
-from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics, QPainterPath, QIcon, QCursor, QImage, QPixmap
+from PySide6.QtCore import Qt, QTimer, QRectF, QPoint, QEvent, QObject, QSize, Signal, QUrl
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics, QPainterPath, QIcon, QCursor, QImage, QPixmap, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QLineEdit, QCheckBox, QScrollArea, QFrame, QMessageBox, QPushButton,
@@ -320,6 +321,56 @@ def notify_targets(host, action):
     if action not in ("stop", "claim", "switch", "thumb", "viewers", "share", "login"):
         return []
     return site_targets(host, f"/api/{action}")
+
+
+def app_version():
+    candidates = [
+        os.path.join(bundle_dir(), "VERSION"),
+        existing_file("VERSION"),
+        os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "VERSION")),
+    ]
+    for path in candidates:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                version = handle.read().strip()
+            if re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", version):
+                return version
+        except OSError:
+            continue
+    return "0.0.0"
+
+
+def version_tuple(value):
+    match = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)", str(value or ""))
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def is_newer_version(candidate, current):
+    newer = version_tuple(candidate)
+    older = version_tuple(current)
+    if newer is None or older is None:
+        return False
+    return newer > older
+
+
+def fetch_site_version(host):
+    for url in site_targets(host, "/api/version"):
+        request = urllib.request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": f"SpartanLive/{app_version()}"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                payload = json.loads(response.read().decode("utf-8", "replace"))
+            version = str((payload or {}).get("version") or "").strip()
+            if version_tuple(version):
+                return version
+        except Exception:
+            continue
+    return ""
 
 
 def notify_publisher(host, nick, user, password, action, extra=None, room=""):
@@ -1932,6 +1983,30 @@ def ready_replay_segments(files):
     return paths[:-1]
 
 
+def snapshot_replay_segments(files, prefix="spartan-clip-"):
+    """Congela os segmentos escolhidos: o buffer circular pode sobrescrever os
+    arquivos originais enquanto o ffmpeg ainda está montando o clipe."""
+    folder = tempfile.mkdtemp(prefix=prefix)
+    paths = []
+    for index, source in enumerate(files or []):
+        if not source or not os.path.isfile(source) or os.path.getsize(source) <= 0:
+            continue
+        target = os.path.join(folder, f"part_{index:06d}.ts")
+        # Cópia real, não hardlink: o buffer circular abre e trunca o arquivo
+        # original no lugar, então um hardlink veria o conteúdo novo.
+        shutil.copy2(source, target)
+        paths.append(target)
+    if not paths:
+        shutil.rmtree(folder, ignore_errors=True)
+        return "", []
+    return folder, paths
+
+
+def remove_replay_snapshot(folder):
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def write_replay_concat(files, list_path):
     with open(list_path, "w", encoding="utf-8") as handle:
         for path in files:
@@ -2571,7 +2646,7 @@ class _WGCWindowGrabber:
 
 WINDOW_GONE_GRACE = 2.0
 CLOSED_WINDOW_CHOICE = "Escolhe uma tela"
-FALLBACK_IMAGE = "aguardando-nova-tela.jpg"
+FALLBACK_IMAGE = "cade-a-live.jpeg"
 
 
 def window_presence(is_window, is_iconic):
@@ -5733,6 +5808,9 @@ class App(QWidget):
         self._login_busy = False
         self._auto_login_done = False
         self._pending_start = False
+        self._version_notice_busy = False
+        self._version_notice_shown = False
+        self._version_notice_hosts = set()
         self._dest_edit = False
         self._secret_rewrite = False
         self._account_popup = None
@@ -5764,6 +5842,7 @@ class App(QWidget):
         self._tray_job = self.after(80, self._pump_tray)
         QApplication.instance().installEventFilter(self)
         self.after(350, self._auto_login)
+        self.after(1200, self._check_version_notice)
 
     def _on_dispatch(self, callback):
         try:
@@ -6289,6 +6368,12 @@ class App(QWidget):
             """
         )
         root_layout.addWidget(self.scroll_area, 1)
+
+        self.version_label = QLabel(f"Versão {app_version()}", self)
+        self.version_label.setFont(QFont("Segoe UI", 8))
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.version_label.setStyleSheet(f"color: {self.muted}; padding: 1px 12px 5px 0;")
+        root_layout.addWidget(self.version_label, 0)
 
         self.content = _ContentWidget()
         self.content.setStyleSheet(f"background-color: {self.bg};")
@@ -7125,15 +7210,17 @@ class App(QWidget):
         dest, _kind = QFileDialog.getSaveFileName(self, "Salvar clipe", suggested, "Vídeo (*.mp4)")
         if not dest:
             return
-        list_path = os.path.join(folder, "concat.txt")
-        try:
-            write_replay_concat(files, list_path)
-        except OSError as error:
-            QMessageBox.critical(self, "Spartan Live", f"Não escrevi a lista do clipe: {error}")
-            return
+        snapshot_dir = ""
+        self.set_status("Salvando clipe...")
 
         def worker():
+            nonlocal snapshot_dir
             try:
+                snapshot_dir, frozen_files = snapshot_replay_segments(files)
+                if not frozen_files:
+                    raise RuntimeError("não consegui congelar os trechos do clipe")
+                list_path = os.path.join(snapshot_dir, "concat.txt")
+                write_replay_concat(frozen_files, list_path)
                 subprocess.run(
                     build_replay_save_command(ffmpeg, list_path, dest),
                     check=True,
@@ -7144,6 +7231,8 @@ class App(QWidget):
                 self.after(0, lambda: self.set_status("Clipe salvo."))
             except Exception as error:
                 self.after(0, lambda: QMessageBox.critical(self, "Spartan Live", f"Não salvei o clipe: {error}"))
+            finally:
+                remove_replay_snapshot(snapshot_dir)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -7478,6 +7567,46 @@ class App(QWidget):
         self._account_popup = popup
         popup.show()
 
+    def _check_version_notice(self):
+        if getattr(self, "_version_notice_busy", False) or getattr(self, "_version_notice_shown", False):
+            return
+        try:
+            host, _room = parse_server(self.host.get())
+        except Exception:
+            host = ""
+        if not host or host in getattr(self, "_version_notice_hosts", set()):
+            return
+        self._version_notice_hosts.add(host)
+        self._version_notice_busy = True
+
+        def worker():
+            remote = fetch_site_version(host)
+            self.after(0, lambda: self._version_notice_done(remote, host))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _version_notice_done(self, remote, host):
+        self._version_notice_busy = False
+        if not remote or not is_newer_version(remote, app_version()):
+            return
+        if getattr(self, "_version_notice_shown", False):
+            return
+        self._version_notice_shown = True
+        link = next(iter(site_targets(host, "/")), "")
+        box = QMessageBox(self)
+        box.setWindowTitle("Spartan Live")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"Nova versão do Spartan Live disponível: {remote}")
+        box.setInformativeText(
+            f"Você está usando a versão {app_version()}.\n"
+            + (f"Baixe o programa novo em: {link}" if link else "Baixe o programa novo no site.")
+        )
+        open_button = box.addButton("Abrir site", QMessageBox.ButtonRole.AcceptRole) if link else None
+        box.addButton("OK", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if open_button is not None and box.clickedButton() is open_button:
+            QDesktopServices.openUrl(QUrl(link))
+
     def _login_click(self, silent=False):
         """Botão Entrar: confere a conta no site em segundo plano."""
         if getattr(self, "_login_busy", False):
@@ -7573,6 +7702,7 @@ class App(QWidget):
             else:
                 selected = next((room for room in rooms if room.get("id") == self._room_id), rooms[0])
                 self.set_status(f"Conta de {nick} conferida · sala {selected.get('name') or selected.get('id')}.")
+            self.after(0, self._check_version_notice)
             if getattr(self, "_pending_start", False):
                 self._pending_start = False
                 self.start()

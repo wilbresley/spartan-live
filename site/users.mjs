@@ -377,6 +377,7 @@ export function createUser(store, name, {
     passwordAt: 0,
     lastLoginAt: 0,
     rooms: sanitizeRoomIds(rooms),
+    appNoticeVersion: "",
   };
   const token = issueToken(record, now, ttl);
   store.users.push(record);
@@ -455,6 +456,7 @@ function normalizeRecord(raw, fallbackNow) {
     passwordAt: Number(raw.passwordAt) || 0,
     lastLoginAt: Number(raw.lastLoginAt) || 0,
     rooms: Array.isArray(raw.rooms) ? sanitizeRoomIds(raw.rooms) : [PRINCIPAL_ROOM_ID],
+    appNoticeVersion: typeof raw.appNoticeVersion === "string" ? raw.appNoticeVersion.slice(0, 32) : "",
   };
   if (looksLikeHash(raw)) {
     record.salt = raw.salt;

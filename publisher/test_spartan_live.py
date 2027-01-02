@@ -1792,3 +1792,36 @@ class PublisherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class VersionAndReplaySnapshotTests(unittest.TestCase):
+    def test_versao_unica_e_comparacao(self):
+        from spartan_live import FALLBACK_IMAGE, app_version, is_newer_version, version_tuple
+        with open(os.path.join(os.path.dirname(__file__), "..", "site", "VERSION"), "r", encoding="utf-8") as handle:
+            self.assertEqual(app_version(), handle.read().strip())
+        self.assertEqual(version_tuple("1.0.0"), (1, 0, 0))
+        self.assertIsNone(version_tuple("abc"))
+        self.assertTrue(is_newer_version("1.0.1", "1.0.0"))
+        self.assertTrue(is_newer_version("1.1.0", "1.0.9"))
+        self.assertFalse(is_newer_version("1.0.0", "1.0.0"))
+        self.assertFalse(is_newer_version("0.9.9", "1.0.0"))
+        self.assertEqual(FALLBACK_IMAGE, "cade-a-live.jpeg")
+
+    def test_snapshot_do_clipe_nao_muda_quando_o_buffer_sobrescreve(self):
+        from spartan_live import remove_replay_snapshot, snapshot_replay_segments
+        with tempfile.TemporaryDirectory() as folder:
+            first = os.path.join(folder, "seg_001.ts")
+            second = os.path.join(folder, "seg_002.ts")
+            with open(first, "wb") as handle:
+                handle.write(b"conteudo-antigo-1")
+            with open(second, "wb") as handle:
+                handle.write(b"conteudo-antigo-2")
+            snapshot_dir, frozen = snapshot_replay_segments([first, second])
+            self.assertTrue(snapshot_dir)
+            self.assertEqual([os.path.basename(path) for path in frozen], ["part_000000.ts", "part_000001.ts"])
+            with open(first, "wb") as handle:
+                handle.write(b"conteudo-novo-do-fim")
+            with open(frozen[0], "rb") as handle:
+                self.assertEqual(handle.read(), b"conteudo-antigo-1")
+            self.assertNotEqual(os.path.dirname(frozen[0]), folder)
+            remove_replay_snapshot(snapshot_dir)
+            self.assertFalse(os.path.exists(snapshot_dir))

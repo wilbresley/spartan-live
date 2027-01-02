@@ -1,5 +1,58 @@
 # Changelog
 
+## 02/01/2027 — Rodada 3: versão 1.0.0, Chat temporário, clipe e visual
+
+### Versão e avisos
+
+- `site/VERSION` passa a ser a fonte única da versão, começando em **`1.0.0`**; o site
+  lê o arquivo em `GET /api/version` e o build do `.exe` embute o mesmo valor.
+- O `.exe` mostra `Versão 1.0.0` pequeno no canto inferior e, ao abrir (e após o login se
+  o host só for conhecido aí), consulta o site: se houver versão maior, mostra um
+  diálogo com botão para abrir o site; sem rede/versão igual, silencioso. Sem auto-update.
+- Contas com senha (papel `user`) veem no site um aviso de nova versão uma vez por
+  versão até clicar em **Confirmar**; o ack fica em `appNoticeVersion` no `users.json`
+  sem alterar a marca da senha. Admin e convidados não recebem o aviso.
+- Regra de release documentada em `AGENTS.md` (e no `AGENTS.md` do servidor): `VERSION`
+  só muda em commit/push de release ou após confirmação; checkpoint/WIP não bumppa; em
+  release, site e `.exe` são regerados com a mesma versão e publicados juntos.
+
+### Chat temporário por sala
+
+- Botão **Chat** fixo no menu esquerdo/drawer mobile com bolinha de não lida; modal
+  500×500 centralizado sobre o grid, responsivo, foco no campo, Esc/X/clique fora fecham,
+  Enter envia e Shift+Enter quebra linha (respeita IME), scroll inteligente.
+- Acesso restrito à sala atual: conta com senha, convidado temporário ou permanente com
+  acesso à sala; outra sala não vê. Sem persistência: texto em memória e imagens em
+  diretório temporário do container (fora do volume/git/Restic); reiniciar limpa.
+- **TTL individual de 6h por mensagem/imagem** (`CHAT_TTL_HOURS`): cada item expira
+  sozinho, sem apagar mensagens novas; sem limpeza diária/aviso de dia. Admin tem
+  **Limpar chats** em Ajustes → Pessoas com confirmação, apagando texto e imagens de
+  todas as salas na hora.
+- Até **5.000 caracteres**, **3 imagens por mensagem**, **15 MB por imagem**, JPEG/PNG/WebP/GIF
+  por magic bytes (SVG recusado), miniaturas ~50px, lightbox em tamanho real, download,
+  colar imagem do clipboard, preview com remover antes de enviar.
+- Texto simples na caixa (sem seletor de emoji/botões de formatação), mas Markdown/HTML
+  colado é exibido formatado com segurança: `marked 18.4.5 + DOMPurify 3.5.3` no render,
+  `Turndown 7.2.5 + plugin GFM 1.0.2` no paste de HTML; sem HTML cru/script, sem imagens
+  externas, links `http/https/mailto` com `noopener noreferrer`; emojis Unicode preservados.
+- Testes de TTL com relógio fake, isolamento por sala, permissões, limites, magic bytes,
+  limpeza admin e endpoints HTTP.
+
+### Clipe, imagem e visual
+
+- **Corrigido o “Salvar clipe”**: os segmentos escolhidos são copiados para uma pasta
+  temporária antes do `ffmpeg` (cópia real, não hardlink). O buffer circular continua
+  gravando/sobrescrevendo os arquivos originais durante a montagem; antes, o começo do
+  MP4 podia receber os segundos finais do fim do buffer e só depois voltar ao começo.
+  A cópia congela a ordem antiga→nova, inclusive após o `segment_wrap`.
+- Arte de espera do `.exe` trocada de `aguardando-nova-tela.jpg` para
+  `assets/cade-a-live.jpeg` (empacotada no build).
+- Site usa `spartan-taskbar.png` no cabeçalho/login; clicar no ícone abre lightbox
+  512×512 (X/Esc/clique fora fecham).
+- Toggle de **GIFs** renomeado e global: desligado, nenhum GIF decorativo aparece nem
+  anima (tela vazia feliz/triste, roleta e `#guest-gone-gif`); religar retoma.
+- Testes: **149 do site** e **68 do programa**.
+
 ## 02/01/2027 — Rodada 2 de segurança: política de senha, Origin e pasta de dados
 
 ### Política de senha

@@ -30,7 +30,7 @@ if (Test-Path "ffmpeg\LICENSE.txt") {
   $extra += "--add-data"
   $extra += "ffmpeg\LICENSE.txt;."
 }
-& $PyExe -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\aguardando-nova-tela.jpg;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
+& $PyExe -m PyInstaller --noconfirm --onefile --windowed --name SpartanLive --icon "..\assets\Spartan-Live.ico" --add-data "..\assets\Spartan-Live.ico;." --add-data "..\assets\Spartan-Live-ON.ico;." --add-data "..\assets\cade-a-live.jpeg;." --add-data "..\site\VERSION;." --add-binary "ffmpeg\ffmpeg.exe;." --add-data "publish.json;." @extra --collect-all pyaudiowpatch --collect-all soxr --distpath dist --workpath build spartan_live.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou." }
 & $PyExe stamp_icon.py "dist\SpartanLive.exe" "..\assets\Spartan-Live.ico"
 if ($LASTEXITCODE -ne 0) { throw "stamp_icon falhou." }

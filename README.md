@@ -34,6 +34,8 @@ Quem assiste só precisa de um navegador.
   fora; arraste os cards para reordenar o grid (ordem local do navegador).
 - **Privacidade:** cada instalação gera seus próprios segredos; `.env` e senhas ficam
   fora do git.
+- **Interface:** ícone do projeto clicável no cabeçalho/login abre a arte em 512×512;
+  GIFs podem ser desligados globalmente; arte de espera do `.exe` virou `cade-a-live.jpeg`.
 - **Proteção contra abuso:** rate limit separado para login, publicação, HLS e rotas
   públicas, por cliente real (IP/conta/sessão), sem usar o IP do container do motor como
   chave; scrypt assíncrono, CSP e cabeçalhos de segurança.
@@ -52,9 +54,17 @@ flowchart LR
 - **Site** cuida de login, salas, convites, chave OBS, chaves de acesso e entrega do HLS.
 - **Player** usa o navegador, com modo teatro, grade, volume por pessoa e controles de
   quem está assistindo.
+- **Chat temporário por sala:** mensagens com Markdown/HTML colado renderizados com
+  segurança, emojis preservados, até 5.000 caracteres e 3 imagens de 15 MB; cada mensagem
+  expira sozinha em 6h, nada vai para backup e o admin pode limpar tudo.
+- **Versão visível:** o `.exe` mostra `Versão 1.0.0` no canto inferior e avisa a cada
+  abertura quando o site tem uma versão mais nova; contas com senha recebem o aviso uma
+  vez por versão até confirmar.
 
 Stack principal: **Node.js 26.15.1** no site, **MediaMTX 1.23.0** no motor, **hls.js
 1.7.5** no player e **Python 3.14.11 + PySide6 6.12.1 + FFmpeg 9.1** no `SpartanLive.exe`.
+Versão atual: **1.0.0** (`site/VERSION`). A regra de quando subir a versão está no
+[AGENTS.md](AGENTS.md).
 
 ## 🎥 Transmitir de onde?
 
@@ -127,7 +137,7 @@ Para domínio próprio, HTTPS/RTMPS, firewall, salas, atualização e backup, si
   proxy mudar de host ou o domínio passar pela Cloudflare.
 - A senha inicial do admin fica somente em `/app/data/admin-inicial.txt` (`0600`), sem
   cópia no log, e é apagada quando a senha é definida.
-- Testes: **142 do site** e **66 do programa**, com CI no GitHub Actions.
+- Testes: **149 do site** e **68 do programa**, com CI no GitHub Actions.
 
 ---
 

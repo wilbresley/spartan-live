@@ -7,5 +7,7 @@
 !settings.mjs
 !obs-sessions.mjs
 !rate-limit.mjs
+!chat.mjs
+!VERSION
 !public
 !public/**

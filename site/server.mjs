@@ -64,6 +64,15 @@ import { SETTING_KEYS, loadSettings, saveSettings } from "./settings.mjs";
 import { loadObsSessions, saveObsSessions } from "./obs-sessions.mjs";
 import { createFailureLimiter, createTokenBucketLimiter } from "./rate-limit.mjs";
 import {
+  CHAT_CONFIG,
+  addUpload as addChatUpload,
+  clearAll as clearChatAll,
+  createMessage as createChatMessage,
+  getAttachment as getChatAttachment,
+  listMessages as listChatMessages,
+  sweep as sweepChat,
+} from "./chat.mjs";
+import {
   ACCESS_OWNER,
   ACCESS_PERM,
   ACCESS_TEMP,
@@ -80,6 +89,23 @@ import {
 } from "./public/guest-link.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
+const VERSION_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "VERSION");
+function loadAppVersion() {
+  for (const candidate of [
+    process.env.APP_VERSION,
+    VERSION_FILE,
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "site", "VERSION"),
+  ]) {
+    if (!candidate) continue;
+    try {
+      const value = candidate === process.env.APP_VERSION ? candidate : fs.readFileSync(candidate, "utf8");
+      const version = String(value || "").trim();
+      if (/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) return version;
+    } catch { /* tenta o próximo */ }
+  }
+  return "0.0.0";
+}
+const APP_VERSION = loadAppVersion();
 const VIEWER_USER = process.env.VIEWER_USER || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || "";
 const MTX_API_URL = (process.env.MTX_API_URL || "http://spartan-live-motor:9997").replace(/\/$/, "");
@@ -186,6 +212,18 @@ const hlsIpLimiter = createTokenBucketLimiter({
 });
 const HLS_MAX_CONCURRENT = Math.floor(envNumber("HLS_MAX_CONCURRENT", 48));
 const hlsActive = new Map();
+const chatSendLimiter = createTokenBucketLimiter({
+  capacity: envNumber("CHAT_SEND_BURST", 10),
+  refillPerSecond: envNumber("CHAT_SEND_RATE_PER_SECOND", 0.5),
+});
+const chatUploadLimiter = createTokenBucketLimiter({
+  capacity: envNumber("CHAT_UPLOAD_BURST", 6),
+  refillPerSecond: envNumber("CHAT_UPLOAD_RATE_PER_SECOND", 0.2),
+});
+const chatPollLimiter = createTokenBucketLimiter({
+  capacity: envNumber("CHAT_POLL_BURST", 180),
+  refillPerSecond: envNumber("CHAT_POLL_RATE_PER_SECOND", 3),
+});
 
 function adminName() {
   return VIEWER_USER || "spartan";
@@ -483,6 +521,16 @@ function sessionFrom(req) {
   return openSession(req).session;
 }
 
+function appUpdateForAccount(account) {
+  if (!account || account.role !== ROLE_USER || !account.hash || account.mustChange) return null;
+  return { version: APP_VERSION, show: account.appNoticeVersion !== APP_VERSION };
+}
+
+function appUpdateForSession(session) {
+  if (!session || session.role === "guest") return null;
+  return appUpdateForAccount(sessionUser(session.u));
+}
+
 function sendGuestGone(res, reason = "") {
   const line = guestEndMessage(reason);
   const nonce = crypto.randomBytes(16).toString("base64");
@@ -680,6 +728,7 @@ const STATIC = {
   "/": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
   "/index.html": { file: "index.html", type: "text/html; charset=utf-8", cache: "no-cache" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8", cache: "no-cache" },
+  "/chat-ui.mjs": { file: "chat-ui.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/buffer-math.mjs": { file: "buffer-math.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/presence.mjs": { file: "presence.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
   "/rail-peek.mjs": { file: "rail-peek.mjs", type: "text/javascript; charset=utf-8", cache: "no-cache" },
@@ -697,6 +746,12 @@ const STATIC = {
   "/entrar.mp3": { file: "entrar.mp3", type: "audio/mpeg", cache: "public, max-age=86400" },
   "/sair.mp3": { file: "sair.mp3", type: "audio/mpeg", cache: "public, max-age=86400" },
   "/spartan-live.png": { file: "spartan-live.png", type: "image/png", cache: "public, max-age=86400" },
+  "/spartan-taskbar.png": { file: "spartan-taskbar.png", type: "image/png", cache: "public, max-age=86400" },
+  "/cade-a-live.jpeg": { file: "cade-a-live.jpeg", type: "image/jpeg", cache: "public, max-age=86400" },
+  "/vendor/marked.js": { file: "vendor/marked.js", type: "text/javascript; charset=utf-8", cache: "public, max-age=86400" },
+  "/vendor/purify.min.js": { file: "vendor/purify.min.js", type: "text/javascript; charset=utf-8", cache: "public, max-age=86400" },
+  "/vendor/turndown.js": { file: "vendor/turndown.js", type: "text/javascript; charset=utf-8", cache: "public, max-age=86400" },
+  "/vendor/turndown-plugin-gfm.js": { file: "vendor/turndown-plugin-gfm.js", type: "text/javascript; charset=utf-8", cache: "public, max-age=86400" },
   "/play.png": { file: "play.png", type: "image/png", cache: "no-cache" },
   "/pause.png": { file: "pause.png", type: "image/png", cache: "no-cache" },
   ...Object.fromEntries(
@@ -1063,9 +1118,10 @@ function mtxAuthorization() {
   return `Basic ${Buffer.from(`${MTX_USER}:${MTX_PASSWORD}`).toString("base64")}`;
 }
 
-async function readJson(req) {
+async function readJson(req, limit = 2048) {
+  const max = Math.max(1, Number(limit) || 2048);
   const declared = Number(req.headers["content-length"]);
-  if (Number.isFinite(declared) && declared > 2048) {
+  if (Number.isFinite(declared) && declared > max) {
     const error = new Error("payload grande demais");
     error.status = 413;
     throw error;
@@ -1074,7 +1130,7 @@ async function readJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 2048) {
+    if (size > max) {
       const error = new Error("payload grande demais");
       error.status = 413;
       throw error;
@@ -1137,6 +1193,7 @@ async function handleLogin(req, res) {
     roomName: explicitRoom?.name || "",
     rtmpsHost,
     rtmpsPort,
+    appUpdate: appUpdateForAccount(attempt.user),
   }, {
     "set-cookie": cookieHeader(
       signSession(attempt.user.user, Date.now(), { role: attempt.user.role, pv: userStamp(attempt.user) }),
@@ -2155,6 +2212,8 @@ async function sweepExpiredObs() {
 
 const obsExpirySweep = setInterval(() => { void sweepExpiredObs(); }, 15_000);
 obsExpirySweep.unref?.();
+const chatSweepTimer = setInterval(() => { sweepChat(); }, 60_000);
+chatSweepTimer.unref?.();
 
 async function handleObs(req, res, pathname) {
   const session = openSession(req).session;
@@ -2340,6 +2399,45 @@ async function handle(req, res) {
     return;
   }
 
+  if (req.method === "GET" && pathname === "/api/version") {
+    sendJson(res, 200, { version: APP_VERSION, download: "/download/SpartanLive.exe" }, { "cache-control": "no-store" });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/version/notice") {
+    const session = sessionFrom(req);
+    if (!session || session.role === "guest") {
+      sendJson(res, 401, { error: "sem sessao" });
+      return;
+    }
+    const update = appUpdateForSession(session);
+    sendJson(res, 200, { version: APP_VERSION, show: Boolean(update?.show) });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/version/ack") {
+    const session = sessionFrom(req);
+    if (!session || session.role === "guest") {
+      sendJson(res, 401, { error: "sem sessao" });
+      return;
+    }
+    const body = await readJson(req);
+    if (String(body.version || "") !== APP_VERSION) {
+      sendJson(res, 400, { error: "versao invalida" });
+      return;
+    }
+    const store = readUsersStore();
+    const account = findUser(store, session.u);
+    if (!account || account.role !== ROLE_USER || !account.hash || account.mustChange) {
+      sendJson(res, 403, { error: "sem permissao" });
+      return;
+    }
+    account.appNoticeVersion = APP_VERSION;
+    writeUsersStore(store);
+    sendJson(res, 200, { ok: true, version: APP_VERSION });
+    return;
+  }
+
   // Link de primeiro acesso: página própria, sem cookie e sem depender do app.js.
   if (req.method === "GET" && pathname.startsWith(FIRST_ACCESS_PAGE)) {
     if (!abuseGate(req, res, "first-access-page")) return;
@@ -2434,6 +2532,18 @@ async function handle(req, res) {
 
   if (pathname === "/api/admin/obs" || pathname === "/api/admin/obs/revoke" || pathname === "/api/admin/obs/revoke-all") {
     await handleAdminObs(req, res, pathname);
+    return;
+  }
+
+  if (pathname === "/api/admin/chat/clear") {
+    const admin = requireAdmin(req, res);
+    if (!admin) return;
+    if (req.method !== "POST") {
+      sendJson(res, 405, { error: "metodo invalido" });
+      return;
+    }
+    clearChatAll();
+    sendJson(res, 200, { ok: true });
     return;
   }
 
@@ -2598,12 +2708,97 @@ async function handle(req, res) {
       mustChange: guest || !account ? false : Boolean(account.mustChange || !account.hash),
       exp: guest ? session.exp : 0,
       rooms: roomsForSession(session, roomsStore),
+      appUpdate: guest ? null : appUpdateForAccount(account),
     };
     if (scoped) {
       payload.room = publicRoom(room);
       payload.roomAllowed = roomAllows(session, room);
     }
     sendJson(res, 200, payload);
+    return;
+  }
+
+  if (routePath === "/api/chat" || routePath === "/api/chat/upload" || routePath.startsWith("/api/chat/image/")) {
+    if (needsLogin() || ownerLocked()) return;
+    if (!requireRoom(session, room, res)) return;
+    const identity = guest ? `g:${session.gid}` : `u:${session.u}`;
+    const ip = clientIp(req);
+
+    if (req.method === "GET" && routePath === "/api/chat") {
+      if (!rateGate(res, chatPollLimiter.take(`chat-poll:${identity}:${ip}`), "Muitas atualizacoes do chat. Espera um pouco.")) return;
+      const after = Number(url.searchParams.get("after")) || 0;
+      sendJson(res, 200, listChatMessages(room.id, { after }));
+      return;
+    }
+
+    if (req.method === "POST" && routePath === "/api/chat/upload") {
+      if (!rateGate(res, chatUploadLimiter.take(`chat-upload:${identity}:${ip}`), "Muitos anexos. Espera um pouco.")) return;
+      const declared = Number(req.headers["content-length"]);
+      if (Number.isFinite(declared) && declared > CHAT_CONFIG.maxImageBytes) {
+        sendJson(res, 413, { error: "imagem grande demais" });
+        return;
+      }
+      const bytes = await readBytes(req, CHAT_CONFIG.maxImageBytes);
+      let filename = "";
+      try { filename = decodeURIComponent(String(req.headers["x-chat-filename"] || "")); } catch { filename = ""; }
+      try {
+        const meta = await addChatUpload({ roomId: room.id, ownerKey: identity, bytes, filename });
+        sendJson(res, 200, meta);
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error.message || "anexo invalido" });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && routePath === "/api/chat") {
+      if (!rateGate(res, chatSendLimiter.take(`chat-send:${identity}:${ip}`), "Muitas mensagens. Espera um pouco.")) return;
+      const body = await readJson(req, 32 * 1024);
+      const author = guest
+        ? { name: cleanNick(body.nick || "") || "Convidado", kind: "guest" }
+        : { name: normalizeUserName(session.u), kind: "user" };
+      try {
+        const message = createChatMessage({
+          roomId: room.id,
+          ownerKey: identity,
+          author,
+          text: body.text,
+          attachmentIds: body.attachments,
+        });
+        sendJson(res, 200, { ok: true, message });
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error.message || "mensagem invalida" });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && routePath.startsWith("/api/chat/image/")) {
+      const id = routePath.slice("/api/chat/image/".length);
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+        sendJson(res, 404, { error: "imagem nao encontrada" });
+        return;
+      }
+      const meta = getChatAttachment(id, { roomId: room.id });
+      if (!meta) {
+        sendJson(res, 404, { error: "imagem nao encontrada" });
+        return;
+      }
+      let body;
+      try { body = fs.readFileSync(meta.path); } catch {
+        sendJson(res, 404, { error: "imagem nao encontrada" });
+        return;
+      }
+      const download = url.searchParams.get("download") === "1";
+      res.writeHead(200, {
+        "content-type": meta.mime,
+        "content-length": body.length,
+        "content-disposition": `${download ? "attachment" : "inline"}; filename="${meta.name.replace(/["\\]/g, "_")}"`,
+        "cache-control": "no-store",
+        ...GUARD,
+      });
+      res.end(body);
+      return;
+    }
+    sendJson(res, 405, { error: "metodo invalido" });
     return;
   }
 
@@ -2958,6 +3153,7 @@ if (isMain) {
     process.exit(1);
   }
   ensureDataDir();
+  clearChatAll();
   const server = http.createServer(onRequest);
   server.requestTimeout = 120000;
   server.headersTimeout = 15000;

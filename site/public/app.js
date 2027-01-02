@@ -63,6 +63,7 @@ import {
   userState,
 } from "./users-ui.mjs";
 import { identityLabel } from "./identity-label.mjs";
+import { createChatUI } from "./chat-ui.mjs";
 
 // A sala vem do primeiro segmento da URL. "/" é a principal; /rpg é a sala rpg.
 const pathFirst = location.pathname.split("/").filter(Boolean)[0] || "";
@@ -71,6 +72,10 @@ const ROOM_BASE = ROOM_SLUG ? `/${ROOM_SLUG}` : "";
 const roomApi = (path) => `${ROOM_BASE}${path}`;
 let accessibleRooms = [];
 let currentRoomId = ROOM_SLUG || "principal";
+let chatUI = null;
+let versionNoticeBusy = false;
+let versionNoticeDone = false;
+let versionNoticeValue = "";
 
 const DEFAULT_SITE_SETTINGS = {
   gridNames: true,
@@ -559,17 +564,34 @@ function startEmptyRotate() {
 function paintGifPreference() {
   const on = gifsEnabled();
   empty?.classList.toggle("is-text-only", !on);
+  guestGone?.classList.toggle("gifs-off", !on);
   if (!on) {
     stopEmptyRotate();
+    window.clearInterval(guestGoneTimer);
+    guestGoneTimer = 0;
     return;
   }
   if (empty && !empty.classList.contains("hidden")) startEmptyRotate();
+  if (guestGone && !guestGone.classList.contains("hidden")) startGuestGoneGif();
+}
+
+function startGuestGoneGif() {
+  window.clearInterval(guestGoneTimer);
+  guestGoneTimer = 0;
+  if (!guestGone || guestGone.classList.contains("hidden") || !gifsEnabled()) return;
+  guestGoneGif.src = SAD_GIFS[guestGifIndex] || SAD_GIFS[0];
+  guestGoneTimer = window.setInterval(() => {
+    if (!gifsEnabled()) return;
+    const next = pickNextGif(SAD_GIFS, guestGifIndex);
+    guestGifIndex = next.index;
+    guestGoneGif.src = next.src;
+  }, 4000);
 }
 
 if (emptyGif) {
   emptyGif.addEventListener("error", () => emptyGif.classList.add("is-broken"));
   emptyGif.addEventListener("load", () => emptyGif.classList.remove("is-broken"));
-  advanceSadGif();
+  if (gifsEnabled()) advanceSadGif();
   paintGifPreference();
 }
 
@@ -857,7 +879,7 @@ function paintGifButton() {
   const button = document.querySelector("#gifs");
   if (!button) return;
   const on = gifsEnabled();
-  button.textContent = on ? "GIFs da tela vazia: ligados" : "GIFs da tela vazia: desligados";
+  button.textContent = on ? "GIFs: ligados" : "GIFs: desligados";
   button.classList.toggle("is-off", !on);
 }
 
@@ -1124,6 +1146,8 @@ function finishEnterApp() {
   hideViewModeAsk();
   showApp();
   paintGuest();
+  void checkVersionNotice();
+  chatUI?.refresh();
   if (viewerRole !== "guest") return loadGuestBar().then(() => refresh());
   return refresh();
 }
@@ -1238,6 +1262,7 @@ function showGuestGone(reason) {
   const line = guestGone.querySelector("p");
   if (line) line.textContent = guestEndMessage(reason);
   if (!guestGone.classList.contains("hidden")) return;
+  chatUI?.reset();
   window.clearInterval(guestGoneTimer);
   stopAll();
   loginView.classList.add("hidden");
@@ -1247,12 +1272,7 @@ function showGuestGone(reason) {
   closeAudience();
   closeUsers();
   guestGone.classList.remove("hidden");
-  guestGoneGif.src = SAD_GIFS[guestGifIndex] || SAD_GIFS[0];
-  guestGoneTimer = window.setInterval(() => {
-    const next = pickNextGif(SAD_GIFS, guestGifIndex);
-    guestGifIndex = next.index;
-    guestGoneGif.src = next.src;
-  }, 4000);
+  startGuestGoneGif();
 }
 
 function paintAdminTools() {
@@ -1496,6 +1516,9 @@ async function loadGuestBar() {
 function showLogin() {
   pendingChime = null;
   stopAll();
+  chatUI?.reset();
+  versionNoticeDone = false;
+  document.querySelector("#version-pop")?.classList.add("hidden");
   hideGuestGone();
   hideRoomViews();
   closeRoomsSwitch();
@@ -1554,8 +1577,10 @@ function showApp() {
   passwordView.classList.add("hidden");
   appView.classList.remove("hidden");
   paintGridNamesButton();
+  paintGifPreference();
   fetchRawSounds();
   unlockSound();
+  chatUI?.refresh();
 }
 
 async function api(path, options = {}) {
@@ -2896,7 +2921,7 @@ async function refresh() {
         toastState = enqueueArrivalToasts(toastState, newcomers, now);
         paintArrivalToast();
       }
-      if (visibleCount() === 0 && currentEmptyMode !== "happy") advanceHappyGif();
+      if (visibleCount() === 0 && currentEmptyMode !== "happy" && gifsEnabled()) advanceHappyGif();
     }
     if (railHadNames && catalog.size === 0) noteRailEmpty();
     railHadNames = catalog.size > 0;
@@ -4843,6 +4868,123 @@ nickForm?.addEventListener("submit", (event) => {
   }
   rememberNick(nick);
   enterApp();
+});
+
+const imageLightbox = document.querySelector("#image-lightbox");
+const imageLightboxImg = document.querySelector("#image-lightbox-img");
+const imageLightboxClose = document.querySelector("#image-lightbox-close");
+
+function openImageLightbox(src, alt = "Imagem") {
+  if (!imageLightbox || !imageLightboxImg) return;
+  imageLightboxImg.src = src;
+  imageLightboxImg.alt = alt;
+  imageLightbox.classList.remove("hidden");
+  imageLightboxClose?.focus();
+}
+
+function closeImageLightbox() {
+  imageLightbox?.classList.add("hidden");
+}
+
+imageLightboxClose?.addEventListener("click", closeImageLightbox);
+imageLightbox?.addEventListener("click", (event) => {
+  if (event.target === imageLightbox) closeImageLightbox();
+});
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target.closest(".brand-logo, .login-logo, .m-brand img") : null;
+  if (!target) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openImageLightbox("/spartan-taskbar.png", "Spartan Live");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !imageLightbox || imageLightbox.classList.contains("hidden")) return;
+  event.stopPropagation();
+  event.preventDefault();
+  closeImageLightbox();
+}, true);
+
+const versionPop = document.querySelector("#version-pop");
+const versionText = document.querySelector("#version-text");
+const versionConfirm = document.querySelector("#version-confirm");
+const versionDownload = document.querySelector("#version-download");
+
+function openVersionNotice(version) {
+  if (!versionPop) return;
+  versionNoticeValue = version;
+  if (versionText) {
+    versionText.textContent = `A versão ${version} do SpartanLive.exe está disponível. Baixe o programa novo para ficar atualizado.`;
+  }
+  if (versionDownload) versionDownload.href = "/download/SpartanLive.exe";
+  versionPop.classList.remove("hidden");
+}
+
+function closeVersionNotice() {
+  versionPop?.classList.add("hidden");
+}
+
+async function checkVersionNotice() {
+  if (versionNoticeBusy || versionNoticeDone) return;
+  versionNoticeBusy = true;
+  try {
+    const response = await fetch("/api/version/notice", { credentials: "same-origin" });
+    if (!response.ok) {
+      versionNoticeDone = true;
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (data?.show && data.version) openVersionNotice(String(data.version));
+    else versionNoticeDone = true;
+  } catch {
+    /* sem rede: tenta no próximo login */
+  } finally {
+    versionNoticeBusy = false;
+  }
+}
+
+versionConfirm?.addEventListener("click", async () => {
+  if (!versionNoticeValue) return;
+  versionConfirm.disabled = true;
+  try {
+    const response = await fetch("/api/version/ack", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version: versionNoticeValue }),
+    });
+    if (response.ok) {
+      versionNoticeDone = true;
+      closeVersionNotice();
+    }
+  } catch {
+    /* tenta de novo depois */
+  } finally {
+    versionConfirm.disabled = false;
+  }
+});
+versionPop?.addEventListener("click", (event) => {
+  if (event.target === versionPop) closeVersionNotice();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !versionPop || versionPop.classList.contains("hidden")) return;
+  event.stopPropagation();
+  event.preventDefault();
+  closeVersionNotice();
+}, true);
+
+chatUI = createChatUI({
+  roomApi,
+  roomKey: ROOM_BASE || "/",
+  askConfirm,
+  getState: () => ({
+    role: viewerRole,
+    user: viewerUser,
+    nick: storedNick(),
+    visible: !appView.classList.contains("hidden"),
+    sessionReady: Boolean(viewerUser || viewerRole === "guest"),
+  }),
+  openImage: openImageLightbox,
+  closeMobileDrawer,
 });
 
 const timer = window.setInterval(() => {
